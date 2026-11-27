@@ -93,6 +93,7 @@ mod tests {
     use std::sync::LazyLock;
 
     use chrono::{Days, NaiveDate};
+    use prometheus_parse::Scrape;
     use regex::Regex;
     use serde::Deserialize;
 
@@ -326,6 +327,9 @@ mod tests {
         let captures = get_captures!(&metric);
 
         assert_eq!(&captures["name"], r#"MacBook Pro 14\" registry R\\W"#);
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -348,6 +352,9 @@ mod tests {
         let captures = get_captures!(&metric);
 
         assert_eq!(&captures["origin_name"], r#"user\"path\\with_backslash"#);
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -373,6 +380,9 @@ mod tests {
             &captures["web_url"],
             r#"http://project\"web_url\\with_backslash/"#
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -409,6 +419,9 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -445,6 +458,9 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -478,6 +494,9 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -505,7 +524,10 @@ mod tests {
 
         assert!(metric.ends_with('\n'));
 
-        assert_eq!(&captures["days"].parse().unwrap(), DAYS)
+        assert_eq!(&captures["days"].parse().unwrap(), DAYS);
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -533,7 +555,10 @@ mod tests {
 
         assert!(metric.ends_with('\n'));
 
-        assert_eq!(&captures["days"].parse().unwrap(), -(DAYS as isize))
+        assert_eq!(&captures["days"].parse().unwrap(), -(DAYS as isize));
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -554,6 +579,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["scopes"], "[api,write_repository]");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -578,6 +606,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["scopes"], "[admin_mode,api,read_repository]");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -603,6 +634,9 @@ mod tests {
         );
 
         assert!(captures.name("expires_at").is_none());
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -631,6 +665,9 @@ mod tests {
         );
 
         assert!(captures.name("expires_at").is_none());
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -656,6 +693,9 @@ mod tests {
         );
 
         assert!(captures.name("expires_at").is_none());
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -676,6 +716,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["expires_at"], "+10000-12-31");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -696,6 +739,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["expires_at"], "+10000-12-31");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -716,6 +762,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["expires_at"], "+10000-12-31");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -736,6 +785,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["expires_at"], "+250000-12-31");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -756,6 +808,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["expires_at"], "+250000-12-31");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -776,6 +831,9 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         assert_eq!(&captures["expires_at"], "+250000-12-31");
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[derive(Debug, Deserialize)]
@@ -846,6 +904,9 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -882,6 +943,9 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -919,6 +983,9 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -957,6 +1024,9 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 
     #[test]
@@ -995,5 +1065,8 @@ mod tests {
             &captures["expires_at"],
             token.expires_at.unwrap().format("%Y-%m-%d").to_string()
         );
+
+        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
+        assert_eq!(samples.len(), 1);
     }
 }

@@ -13,7 +13,7 @@ const DEFAULT_TOKEN_VALIDITY_DAYS: u16 = 9999;
 impl TryFrom<&Token> for String {
     type Error = anyhow::Error;
 
-    /// Generates prometheus metrics in the expected format.
+    /// Generates a prometheus metric in the expected format.
     /// The metric name is always `gitlab_token_days_remaining` with labels indicating its name, id, type, ...
     #[instrument(err, skip_all)]
     #[expect(clippy::arithmetic_side_effects, reason = "not handled by chrono")]
@@ -34,11 +34,9 @@ impl TryFrom<&Token> for String {
             token.type_(),
             token.origin_type(),
             escape_label_value(token.origin_value()),
-            token
-                .labels()
-                .context("failed to write tokens labels to `res`")?,
+            token.labels().context("failed to generate token labels")?,
         )
-        .context("failed to write token details to metric_str")?;
+        .context("failed to write token details to `res`")?;
 
         if let Some(expiration_date) = token.expiration_date() {
             let date_now = chrono::Utc::now().date_naive();
@@ -333,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn user_personal_access_token_full_path_with_special_characters_is_escaped() {
+    fn user_personal_access_token_user_name_with_special_characters_is_escaped() {
         let token = default_token!(UserPersonalAccessToken);
         let (user_token, origin) = destructure_token!(token, PersonalAccessToken);
 

@@ -15,7 +15,7 @@ pub struct PersonalAccessToken {
     pub active: bool,
     /// Expiration date
     #[serde(deserialize_with = "deserialize_optional_date")]
-    pub expires_at: Option<chrono::NaiveDate>,
+    pub expires_at: Option<time::Date>,
     /// Id
     pub id: u64,
     /// Name

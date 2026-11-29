@@ -6,11 +6,12 @@ pub mod personal;
 pub mod pipeline;
 
 use anyhow::Context as _;
-use chrono::NaiveDate;
 use core::fmt::Write as _; // To be able to use the `write` macro
 use serde::Deserialize as _;
+use tracing::error;
 
 use crate::{
+    config::DATE_FORMAT,
     gitlab::{
         service_account::ServiceAccount,
         token::{
@@ -141,7 +142,7 @@ pub enum Token {
 
 impl Token {
     /// Returns the token's expiration date, if defined
-    pub const fn expiration_date(&self) -> Option<chrono::NaiveDate> {
+    pub const fn expiration_date(&self) -> Option<time::Date> {
         match self {
             Self::AccessToken { token, .. } => token.expires_at,
             Self::PersonalAccessToken { token, .. } => token.expires_at,
@@ -351,17 +352,12 @@ pub trait TokenSource {
     fn token_origin(&self) -> impl Future<Output = Result<TokenOrigin, anyhow::Error>> + Send;
 }
 
-/// Custom date deserialization function to handle years > 9999
+/// Custom date deserialization function to handle different formats
 ///
-/// The default `chrono` deserializer doesn't handle years > 9999, so we have
-/// to use `NaiveDate::from_ymd_opt()`
-#[expect(
-    clippy::indexing_slicing,
-    reason = "we check the size of the vec before indexing"
-)]
-pub fn deserialize_optional_date<'de, D>(
-    deserializer: D,
-) -> Result<Option<chrono::NaiveDate>, D::Error>
+/// Deploy token endpoints return an ISO 8601 datetime
+/// (e.g. `2026-12-31T00:00:00.000Z`), unlike the date-only format used by
+/// the other token endpoints.
+pub fn deserialize_optional_date<'de, D>(deserializer: D) -> Result<Option<time::Date>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -383,25 +379,10 @@ where
     }
 
     // `date_string` format *must* be year-month-day. For example : `2025-06-28` or `10000-12-31`
-    let date_split: Vec<_> = date_string.split('-').collect();
-    if date_split.len() != 3 {
-        return Err(Error::invalid_length(
-            date_split.len(),
-            &"a year-month-day date format",
-        ));
-    }
-
-    let year = date_split[0].parse().map_err(|_err| {
-        Error::invalid_value(Unexpected::Str(date_split[0]), &"a valid year value")
-    })?;
-    let month = date_split[1].parse().map_err(|_err| {
-        Error::invalid_value(Unexpected::Str(date_split[1]), &"a valid month value")
-    })?;
-    let day = date_split[2].parse().map_err(|_err| {
-        Error::invalid_value(Unexpected::Str(date_split[2]), &"a valid day value")
-    })?;
-
-    NaiveDate::from_ymd_opt(year, month, day)
-        .ok_or_else(|| Error::invalid_value(Unexpected::Str(&date_string), &"a valid NaiveDate"))
+    time::Date::parse(&date_string, DATE_FORMAT)
+        .map_err(|err| {
+            error!("failed to parse '{date_string}' as a date: {err}");
+            Error::invalid_value(Unexpected::Str(&date_string), &"a valid Date")
+        })
         .map(Some)
 }

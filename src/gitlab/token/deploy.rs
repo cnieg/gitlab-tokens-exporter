@@ -19,7 +19,7 @@ pub struct DeployToken {
     /// (e.g. `2026-12-31T00:00:00.000Z`), unlike the date-only format used by
     /// the other token endpoints.
     #[serde(deserialize_with = "deserialize_optional_date")]
-    pub expires_at: Option<chrono::NaiveDate>,
+    pub expires_at: Option<time::Date>,
     /// Id
     pub id: u64,
     /// Name

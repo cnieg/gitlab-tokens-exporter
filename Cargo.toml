@@ -11,7 +11,6 @@ categories = ["prometheus-exporter", "security", "monitoring"]
 [dependencies]
 anyhow = { version = "1", default-features = false, features = ["std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-chrono = { version = "0.4", default-features = false, features = ["alloc", "clock", "std"] }
 dotenvy = { version = "0.15", default-features = false }
 parse_link_header = { version = "0.4", default-features = false, features = ["http"] }
 regex = { version = "1", default-features = false }
@@ -21,6 +20,7 @@ reqwest-retry = { version = "0.9", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive"] }
 serde_json = { version = "1", default-features = false }
 serde_repr = { version = "0.1", default-features = false }
+time = { version = "0.3", default-features = false, features = ["std", "macros", "large-dates", "parsing", "serde"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "signal"] }
 tracing = { version = "0.1", default-features = false, features = ["attributes"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "std"] }

@@ -1,8 +1,9 @@
 //! Generates the prometheus metrics
 
 use anyhow::Context as _;
-use core::fmt::Write as _; // To be able to use the `write` macro
+use core::{fmt::Write as _, ops::Sub as _};
 use std::borrow::Cow;
+use time::UtcDateTime;
 use tracing::{info, instrument};
 
 use crate::gitlab::token::Token;
@@ -16,7 +17,6 @@ impl TryFrom<&Token> for String {
     /// Generates a prometheus metric in the expected format.
     /// The metric name is always `gitlab_token_days_remaining` with labels indicating its name, id, type, ...
     #[instrument(err, skip_all)]
-    #[expect(clippy::arithmetic_side_effects, reason = "not handled by chrono")]
     #[inline]
     fn try_from(token: &Token) -> Result<Self, Self::Error> {
         let mut res = Self::new();
@@ -39,11 +39,11 @@ impl TryFrom<&Token> for String {
         .context("failed to write token details to `res`")?;
 
         if let Some(expiration_date) = token.expiration_date() {
-            let date_now = chrono::Utc::now().date_naive();
+            let date_now = UtcDateTime::now().date();
             writeln!(
                 res,
                 ",expires_at=\"{expiration_date}\"}} {}",
-                (expiration_date - date_now).num_days()
+                expiration_date.sub(date_now).whole_days()
             )
             .context("failed to write expiration date to `res`")?;
         } else {
@@ -90,12 +90,18 @@ mod tests {
 
     use std::sync::LazyLock;
 
-    use chrono::{Days, NaiveDate};
     use prometheus_parse::Scrape;
     use regex::Regex;
     use serde::Deserialize;
+    use time::{
+        Date,
+        Month::{December, February, June},
+        Timestamp,
+        ext::NumericalStdDuration,
+    };
 
     use crate::{
+        config::DATE_FORMAT,
         gitlab::token::{
             HasScopes, Token, TokenOrigin,
             access::{AccessLevel, AccessToken, AccessTokenScope},
@@ -142,7 +148,7 @@ mod tests {
         AccessToken {
             access_level: AccessLevel::Guest,
             active: true,
-            expires_at: Some(NaiveDate::parse_from_str("2119-05-14", "%Y-%m-%d").unwrap()),
+            expires_at: Some(Date::parse("2119-05-14", DATE_FORMAT).unwrap()),
             id: 1234,
             name: "access_token".to_string(),
             revoked: false,
@@ -153,7 +159,7 @@ mod tests {
     fn default_personal_access_token() -> PersonalAccessToken {
         PersonalAccessToken {
             active: true,
-            expires_at: Some(NaiveDate::parse_from_str("2139-01-01", "%Y-%m-%d").unwrap()),
+            expires_at: Some(Date::parse("2139-01-01", DATE_FORMAT).unwrap()),
             id: 1234,
             name: "user_token".to_owned(),
             revoked: false,
@@ -165,7 +171,7 @@ mod tests {
     fn default_deploy_token() -> DeployToken {
         DeployToken {
             expired: false,
-            expires_at: Some(NaiveDate::parse_from_str("2115-06-11", "%Y-%m-%d").unwrap()),
+            expires_at: Some(Date::parse("2115-06-11", DATE_FORMAT).unwrap()),
             id: 1234,
             name: "deploy_token".to_string(),
             revoked: false,
@@ -177,7 +183,7 @@ mod tests {
     fn default_pipeline_trigger_token() -> PipelineTriggerToken {
         PipelineTriggerToken {
             description: "default_pipeline_trigger_token".to_string(),
-            expires_at: Some(NaiveDate::parse_from_str("2189-02-07", "%Y-%m-%d").unwrap()),
+            expires_at: Some(Date::parse("2189-02-07", DATE_FORMAT).unwrap()),
             id: 5678,
             owner: Owner {
                 id: 222,
@@ -415,7 +421,7 @@ mod tests {
         assert_eq!(&captures["web_url"], origin_web_url);
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
@@ -454,7 +460,7 @@ mod tests {
         assert_eq!(&captures["web_url"], origin_web_url);
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
@@ -490,7 +496,7 @@ mod tests {
         assert!(captures.name("web_url").is_none());
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
@@ -507,10 +513,9 @@ mod tests {
 
         // Customize the default token
         token.expires_at = Some(
-            chrono::Local::now()
-                .naive_local()
+            Timestamp::now()
                 .date()
-                .checked_add_days(Days::new(DAYS))
+                .checked_add_std(DAYS.std_days())
                 .unwrap(),
         );
 
@@ -538,10 +543,9 @@ mod tests {
 
         // Customize the default token
         token.expires_at = Some(
-            chrono::Local::now()
-                .naive_local()
+            Timestamp::now()
                 .date()
-                .checked_sub_days(Days::new(DAYS))
+                .checked_sub_std(DAYS.std_days())
                 .unwrap(),
         );
 
@@ -703,7 +707,7 @@ mod tests {
         let (mut token, origin) = destructure_token!(token, AccessToken);
 
         // Customize the default token
-        token.expires_at = Some(NaiveDate::from_ymd_opt(10000, 12, 31).unwrap());
+        token.expires_at = Some(Date::from_calendar_date(10_000, December, 31).unwrap());
 
         // Redefine {token} with our customized values
         let token = Token::AccessToken { token, origin };
@@ -726,7 +730,7 @@ mod tests {
         let (mut token, origin) = destructure_token!(token, AccessToken);
 
         // Customize the default token
-        token.expires_at = Some(NaiveDate::from_ymd_opt(10000, 12, 31).unwrap());
+        token.expires_at = Some(Date::from_calendar_date(10_000, December, 31).unwrap());
 
         // Redefine {token} with our customized values
         let token = Token::AccessToken { token, origin };
@@ -749,7 +753,7 @@ mod tests {
         let (mut token, origin) = destructure_token!(token, PersonalAccessToken);
 
         // Customize the default token
-        token.expires_at = Some(NaiveDate::from_ymd_opt(10000, 12, 31).unwrap());
+        token.expires_at = Some(Date::from_calendar_date(10_000, December, 31).unwrap());
 
         // Redefine {token} with our customized values
         let token = Token::PersonalAccessToken { token, origin };
@@ -772,7 +776,7 @@ mod tests {
         let (mut token, origin) = destructure_token!(token, AccessToken);
 
         // Customize the default token
-        token.expires_at = Some(NaiveDate::from_ymd_opt(250000, 12, 31).unwrap());
+        token.expires_at = Some(Date::from_calendar_date(250_000, December, 31).unwrap());
 
         // Redefine {token} with our customized values
         let token = Token::AccessToken { token, origin };
@@ -795,7 +799,7 @@ mod tests {
         let (mut token, origin) = destructure_token!(token, AccessToken);
 
         // Customize the default token
-        token.expires_at = Some(NaiveDate::from_ymd_opt(250000, 12, 31).unwrap());
+        token.expires_at = Some(Date::from_calendar_date(250_000, December, 31).unwrap());
 
         // Redefine {token} with our customized values
         let token = Token::AccessToken { token, origin };
@@ -818,7 +822,7 @@ mod tests {
         let (mut token, origin) = destructure_token!(token, PersonalAccessToken);
 
         // Customize the default token
-        token.expires_at = Some(NaiveDate::from_ymd_opt(250000, 12, 31).unwrap());
+        token.expires_at = Some(Date::from_calendar_date(250_000, December, 31).unwrap());
 
         // Redefine {token} with our customized values
         let token = Token::PersonalAccessToken { token, origin };
@@ -837,7 +841,7 @@ mod tests {
     #[derive(Debug, Deserialize)]
     struct TestDate {
         #[serde(deserialize_with = "deserialize_optional_date")]
-        date: Option<NaiveDate>,
+        date: Option<Date>,
     }
 
     #[test]
@@ -846,8 +850,32 @@ mod tests {
 
         assert_eq!(
             result.date,
-            Some(NaiveDate::from_ymd_opt(2025, 6, 28).unwrap())
+            Some(Date::from_calendar_date(2025, June, 28).unwrap())
         );
+    }
+
+    #[test]
+    fn test_deserialize_invalid_date_month01() {
+        let result: Result<TestDate, serde_json::Error> =
+            serde_json::from_str(r#"{"date": "2025-16-28"}"#);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_deserialize_invalid_date_month02() {
+        let result: Result<TestDate, serde_json::Error> =
+            serde_json::from_str(r#"{"date": "2025-6-28"}"#);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_deserialize_invalid_date_day() {
+        let result: Result<TestDate, serde_json::Error> =
+            serde_json::from_str(r#"{"date": "2025-06-38"}"#);
+
+        assert!(result.is_err());
     }
 
     #[test]
@@ -864,8 +892,29 @@ mod tests {
 
         assert_eq!(
             result.date,
-            Some(NaiveDate::from_ymd_opt(2020, 2, 14).unwrap())
+            Some(Date::from_calendar_date(2020, February, 14).unwrap())
         );
+    }
+
+    #[test]
+    fn test_deserialize_invalid_date_str() {
+        let result: Result<TestDate, serde_json::Error> =
+            serde_json::from_str(r#"{"date": "NO A DATE!!"}"#);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_deserialize_invalid_date_month_with_tz() {
+        let result: Result<TestDate, serde_json::Error> =
+            serde_json::from_str(r#"{"date": "2020-23-14T00:00:00.000Z"}"#);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_deserialize_invalid_date_day_with_tz() {
+        let result: Result<TestDate, serde_json::Error> =
+            serde_json::from_str(r#"{"date": "2020-02-64T00:00:00.000Z"}"#);
+        assert!(result.is_err());
     }
 
     #[test]
@@ -900,7 +949,7 @@ mod tests {
         assert_eq!(&captures["web_url"], web_url);
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
@@ -939,7 +988,7 @@ mod tests {
         assert_eq!(&captures["web_url"], web_url);
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
@@ -979,7 +1028,7 @@ mod tests {
 
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
@@ -1020,7 +1069,7 @@ mod tests {
 
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
@@ -1061,7 +1110,7 @@ mod tests {
 
         assert_eq!(
             &captures["expires_at"],
-            token.expires_at.unwrap().format("%Y-%m-%d").to_string()
+            token.expires_at.unwrap().to_string()
         );
 
         let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;

@@ -6,10 +6,15 @@ use std::{collections::HashSet, env, sync::LazyLock};
 use anyhow::{Context as _, anyhow};
 use dotenvy::dotenv_override;
 use regex::Regex;
+use time::format_description::FormatItem;
+use time::macros::format_description;
 use tokio::sync::Semaphore;
 use tracing::{instrument, warn};
 
 use crate::gitlab::connection::Connection;
+
+/// Format used to parse date strings
+pub static DATE_FORMAT: &[FormatItem<'_>] = format_description!("[year]-[month]-[day]");
 
 /// Default value for `max_concurrent_requests`
 const MAX_CONCURRENT_REQUESTS_DEFAULT: usize = 10;

@@ -6,6 +6,7 @@ use core::fmt::Write as _;
 use core::fmt::{Display, Formatter};
 use serde::Deserialize;
 use serde_repr::Deserialize_repr;
+use time::Date;
 
 /// cf <https://docs.gitlab.com/api/project_access_tokens/#create-a-project-access-token>
 #[derive(Debug, Deserialize_repr)]
@@ -44,7 +45,7 @@ pub struct AccessToken {
     pub active: bool,
     /// Expiration date
     #[serde(deserialize_with = "deserialize_optional_date")]
-    pub expires_at: Option<chrono::NaiveDate>,
+    pub expires_at: Option<Date>,
     /// Id
     pub id: u64,
     /// Name

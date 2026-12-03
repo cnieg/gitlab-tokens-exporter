@@ -87,11 +87,7 @@ pub fn escape_label_value(value: &str) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-
-    use std::sync::LazyLock;
-
-    use prometheus_parse::Scrape;
-    use regex::Regex;
+    use prometheus_parse::{Scrape, Value};
     use serde::Deserialize;
     use time::{
         Date,
@@ -113,37 +109,9 @@ mod tests {
         prometheus_metrics::{DEFAULT_TOKEN_VALIDITY_DAYS, escape_label_value},
     };
 
-    static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-                r#"^(?x) # use the x flag to enable insigificant whitespace mode
-    gitlab_token_days_remaining
-    \{
-    name="(?<name>(?:[^"\\]|\\.)+)",
-    id="(?<id>[^"]+)",
-    type="(?<type>(project_access|group_access|user_personal_access|project_deploy|group_deploy|project_pipeline_trigger|group_service_account_personal_access|project_service_account_personal_access))",
-    (?<origin_type>project|group|user|group_service_account|project_service_account)="(?<origin_name>(?:[^"\\]|\\.)+)"
-    (,active="(?<active>true|false)")?                                                  # Optionnal label
-    (,revoked="(?<revoked>true|false)")?                                                # Optionnal label
-    (,scopes="(?<scopes>\[[^\]]+\])")?                                                  # Optionnal label
-    (,access_level="(?<access_level>(guest|reporter|developer|maintainer|owner))")?     # Optionnal label
-    (,expired="(?<expired>true|false)")?                                                # Optionnal label
-    (,username="(?<username>(?:[^"\\]|\\.)+)")?                                         # Optionnal label
-    (,web_url="(?<web_url>(?:[^"\\]|\\.)+)")?                                           # Optionnal label
-    (,expires_at="(?<expires_at>\+?[0-9]{4,6}-[0-9]{2}-[0-9]{2})")?                     # Not defined if the token has no expiry date
-    \}
-    \s(?<days>-?[0-9]+)$
-    "#,
-            )
-            .unwrap()
-    });
-
     /*
      * Utility functions
      */
-    fn get_first_non_comment_line(text: &str) -> &str {
-        text.lines().find(|line| !line.starts_with('#')).unwrap()
-    }
-
     fn default_access_token() -> AccessToken {
         AccessToken {
             access_level: AccessLevel::Guest,
@@ -224,81 +192,30 @@ mod tests {
         }
     }
 
-    /*
-     * Macros
-     */
-    macro_rules! default_token {
-        (ProjectAccessToken) => {{
-            Token::AccessToken {
-                token: default_access_token(),
-                origin: default_project_origin(),
-            }
-        }};
-        (ProjectDeployToken) => {{
-            Token::DeployToken {
-                token: default_deploy_token(),
-                origin: default_project_origin(),
-            }
-        }};
-        (ProjectPipelineTriggerToken) => {{
-            Token::PipelineTriggerToken {
-                token: default_pipeline_trigger_token(),
-                origin: default_project_origin(),
-            }
-        }};
-        (ProjectServiceAccountPersonalAccess) => {{
-            Token::PersonalAccessToken {
-                token: default_personal_access_token(),
-                origin: default_project_service_account_origin(),
-            }
-        }};
-        (GroupAccessToken) => {{
-            Token::AccessToken {
-                token: default_access_token(),
-                origin: default_group_origin(),
-            }
-        }};
-        (GroupDeployToken) => {{
-            Token::DeployToken {
-                token: default_deploy_token(),
-                origin: default_group_origin(),
-            }
-        }};
-        (GroupServiceAccountPersonalAccess) => {{
-            Token::PersonalAccessToken {
-                token: default_personal_access_token(),
-                origin: default_group_service_account_origin(),
-            }
-        }};
-        (UserPersonalAccessToken) => {{
-            Token::PersonalAccessToken {
-                token: default_personal_access_token(),
-                origin: TokenOrigin::User {
-                    user_name: "default_user_name".to_owned(),
-                },
-            }
-        }};
+    fn default_user_origin() -> TokenOrigin {
+        TokenOrigin::User {
+            user_name: "user_name".to_owned(),
+        }
     }
 
-    macro_rules! get_captures {
-        ($text:expr) => {{
-            let metric = get_first_non_comment_line($text);
-            dbg!(&metric); // Will only be printed if the test fails
-
-            let captures = RE.captures(&metric);
-            assert!(captures.is_some(), "metric doesn't match RE!");
-
-            let captures = captures.unwrap();
-            dbg!(&captures); // Will only be printed if the test fails
-            captures
-        }};
+    fn web_url(origin: &TokenOrigin) -> Option<&str> {
+        match origin {
+            TokenOrigin::Group { web_url, .. }
+            | TokenOrigin::GroupServiceAccount { web_url, .. }
+            | TokenOrigin::Project { web_url, .. }
+            | TokenOrigin::ProjectServiceAccount { web_url, .. } => Some(web_url),
+            TokenOrigin::User { .. } => None,
+        }
     }
 
     // Destructures a `Token` into its fields : `token` and `origin`
     macro_rules! destructure_token {
         ($token:expr, $kind:ident) => {{
             match $token {
-                Token::$kind { token, origin } => (token, origin),
+                Token::$kind {
+                    ref token,
+                    ref origin,
+                } => (token, origin),
                 _ => panic!(),
             }
         }};
@@ -313,529 +230,739 @@ mod tests {
         assert_eq!(escape_label_value(r#"a"b"#), r#"a\"b"#);
         assert_eq!(escape_label_value(r"a\b"), r"a\\b");
         assert_eq!(escape_label_value("a\nb"), r"a\nb");
+        assert_eq!(escape_label_value("a\nb\"c\\d"), r#"a\nb\"c\\d"#);
     }
 
     #[test]
-    fn user_personal_access_token_name_with_special_characters_is_escaped() {
-        let token = default_token!(UserPersonalAccessToken);
-        let (mut user_token, origin) = destructure_token!(token, PersonalAccessToken);
+    fn default_project_access_token_metric_is_valid() {
+        let token = Token::AccessToken {
+            token: default_access_token(),
+            origin: default_project_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
 
+        let (access_token, origin) = destructure_token!(token, AccessToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], access_token.name);
+        assert_eq!(sample.labels["id"], access_token.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert_eq!(sample.labels["active"], access_token.active.to_string());
+        assert_eq!(sample.labels["revoked"], access_token.revoked.to_string());
+        assert_eq!(sample.labels["scopes"], access_token.scopes().unwrap());
+        assert_eq!(
+            sample.labels["access_level"],
+            format!("{}", access_token.access_level)
+        );
+        assert!(sample.labels.get("expired").is_none());
+        assert!(sample.labels.get("username").is_none());
+        assert_eq!(sample.labels["web_url"], web_url(origin).unwrap());
+        assert_eq!(
+            sample.labels["expires_at"],
+            access_token.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    fn default_group_access_token_metric_is_valid() {
+        let token = Token::AccessToken {
+            token: default_access_token(),
+            origin: default_group_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
+
+        let (access_token, origin) = destructure_token!(token, AccessToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], access_token.name);
+        assert_eq!(sample.labels["id"], access_token.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert_eq!(sample.labels["active"], access_token.active.to_string());
+        assert_eq!(sample.labels["revoked"], access_token.revoked.to_string());
+        assert_eq!(sample.labels["scopes"], access_token.scopes().unwrap());
+        assert_eq!(
+            sample.labels["access_level"],
+            format!("{}", access_token.access_level)
+        );
+        assert!(sample.labels.get("expired").is_none());
+        assert!(sample.labels.get("username").is_none());
+        assert_eq!(sample.labels["web_url"], web_url(origin).unwrap());
+        assert_eq!(
+            sample.labels["expires_at"],
+            access_token.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    fn default_user_personal_access_token_metric_is_valid() {
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin: default_user_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
+
+        let (pat, _) = destructure_token!(token, PersonalAccessToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], pat.name);
+        assert_eq!(sample.labels["id"], pat.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert_eq!(sample.labels["active"], pat.active.to_string());
+        assert_eq!(sample.labels["revoked"], pat.revoked.to_string());
+        assert_eq!(sample.labels["scopes"], pat.scopes().unwrap());
+        assert!(sample.labels.get("access_level").is_none());
+        assert!(sample.labels.get("expired").is_none());
+        assert!(sample.labels.get("username").is_none());
+        assert!(sample.labels.get("web_url").is_none());
+        assert_eq!(
+            sample.labels["expires_at"],
+            pat.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    fn default_project_deploy_token_metric_is_valid() {
+        let token = Token::DeployToken {
+            token: default_deploy_token(),
+            origin: default_project_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
+
+        let (deploy_token, origin) = destructure_token!(token, DeployToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], deploy_token.name);
+        assert_eq!(sample.labels["id"], deploy_token.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("active").is_none());
+        assert_eq!(sample.labels["revoked"], deploy_token.revoked.to_string());
+        assert_eq!(sample.labels["scopes"], deploy_token.scopes().unwrap());
+        assert!(sample.labels.get("access_level").is_none());
+        assert_eq!(sample.labels["expired"], deploy_token.expired.to_string());
+        assert_eq!(sample.labels["username"], deploy_token.username);
+        assert_eq!(sample.labels["web_url"], web_url(origin).unwrap());
+        assert_eq!(
+            sample.labels["expires_at"],
+            deploy_token.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    fn default_group_deploy_token_metric_is_valid() {
+        let token = Token::DeployToken {
+            token: default_deploy_token(),
+            origin: default_group_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
+
+        let (deploy_token, origin) = destructure_token!(token, DeployToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], deploy_token.name);
+        assert_eq!(sample.labels["id"], deploy_token.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("active").is_none());
+        assert_eq!(sample.labels["revoked"], deploy_token.revoked.to_string());
+        assert_eq!(sample.labels["scopes"], deploy_token.scopes().unwrap());
+        assert!(sample.labels.get("access_level").is_none());
+        assert_eq!(sample.labels["expired"], deploy_token.expired.to_string());
+        assert_eq!(sample.labels["username"], deploy_token.username);
+        assert_eq!(sample.labels["web_url"], web_url(origin).unwrap());
+        assert_eq!(
+            sample.labels["expires_at"],
+            deploy_token.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    fn default_project_pipeline_trigger_token_metric_is_valid() {
+        let token = Token::PipelineTriggerToken {
+            token: default_pipeline_trigger_token(),
+            origin: default_project_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
+
+        let (trigger_token, origin) = destructure_token!(token, PipelineTriggerToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], trigger_token.description);
+        assert_eq!(sample.labels["id"], trigger_token.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("active").is_none());
+        assert!(sample.labels.get("revoked").is_none());
+        assert!(sample.labels.get("scopes").is_none());
+        assert!(sample.labels.get("access_level").is_none());
+        assert!(sample.labels.get("expired").is_none());
+        assert_eq!(sample.labels["username"], trigger_token.owner.username);
+        assert_eq!(sample.labels["web_url"], web_url(origin).unwrap());
+        assert_eq!(
+            sample.labels["expires_at"],
+            trigger_token.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    fn default_project_service_account_personal_access_token_metric_is_valid() {
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin: default_project_service_account_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
+
+        let (pat, origin) = destructure_token!(token, PersonalAccessToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], pat.name);
+        assert_eq!(sample.labels["id"], pat.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert_eq!(sample.labels["active"], pat.active.to_string());
+        assert_eq!(sample.labels["revoked"], pat.revoked.to_string());
+        assert_eq!(sample.labels["scopes"], pat.scopes().unwrap());
+        assert!(sample.labels.get("access_level").is_none());
+        assert!(sample.labels.get("expired").is_none());
+        assert!(sample.labels.get("username").is_none());
+        assert_eq!(sample.labels["web_url"], web_url(origin).unwrap());
+        assert_eq!(
+            sample.labels["expires_at"],
+            pat.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    fn default_group_service_account_personal_access_token_metric_is_valid() {
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin: default_group_service_account_origin(),
+        };
+        let metric = String::try_from(&token).unwrap();
+        assert!(metric.ends_with('\n'));
+
+        let (pat, origin) = destructure_token!(token, PersonalAccessToken);
+
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples.len(), 1);
+        let sample = &scrape.samples[0];
+
+        assert_eq!(sample.metric, "gitlab_token_days_remaining");
+        assert_eq!(sample.labels["name"], pat.name);
+        assert_eq!(sample.labels["id"], pat.id.to_string());
+        assert_eq!(sample.labels["type"], token.type_());
+        assert!(sample.labels.get(token.origin_type()).is_some());
+        assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert_eq!(sample.labels["active"], pat.active.to_string());
+        assert_eq!(sample.labels["revoked"], pat.revoked.to_string());
+        assert_eq!(sample.labels["scopes"], pat.scopes().unwrap());
+        assert!(sample.labels.get("access_level").is_none());
+        assert!(sample.labels.get("expired").is_none());
+        assert!(sample.labels.get("username").is_none());
+        assert_eq!(sample.labels["web_url"], web_url(origin).unwrap());
+        assert_eq!(
+            sample.labels["expires_at"],
+            pat.expires_at.unwrap().to_string()
+        );
+    }
+
+    #[test]
+    // We don't need to check every token type, token.name is always escaped
+    // cf `impl TryFrom<&Token> for String`
+    fn token_name_with_special_characters_is_escaped() {
+        let mut user_token = default_personal_access_token();
         user_token.name = r#"MacBook Pro 14" registry R\W"#.to_string();
+        user_token.name.push_str("\nTest");
 
         let token = Token::PersonalAccessToken {
             token: user_token,
-            origin,
+            origin: default_user_origin(),
         };
 
         let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
 
-        assert_eq!(&captures["name"], r#"MacBook Pro 14\" registry R\\W"#);
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"name="MacBook Pro 14\" registry R\\W\nTest""#));
     }
 
     #[test]
-    fn user_personal_access_token_user_name_with_special_characters_is_escaped() {
-        let token = default_token!(UserPersonalAccessToken);
-        let (user_token, origin) = destructure_token!(token, PersonalAccessToken);
-
-        let origin = match origin {
-            TokenOrigin::User { .. } => TokenOrigin::User {
-                user_name: r#"user"path\with_backslash"#.to_owned(),
-            },
-            _ => panic!(),
+    fn project_origin_project_name_is_escaped() {
+        let mut project_name = String::from("project \" name \\ ");
+        project_name.push_str("\nTest");
+        let origin = TokenOrigin::Project {
+            project_name,
+            web_url: "NA".to_string(),
         };
-        let token = Token::PersonalAccessToken {
-            token: user_token,
-            origin,
-        };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert_eq!(&captures["origin_name"], r#"user\"path\\with_backslash"#);
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    fn token_web_url_with_special_characters_is_escaped() {
-        let token = default_token!(ProjectAccessToken);
-        let (project_token, origin) = destructure_token!(token, AccessToken);
 
         let token = Token::AccessToken {
-            token: project_token,
-            origin: match origin {
-                TokenOrigin::Project { project_name, .. } => TokenOrigin::Project {
-                    project_name,
-                    web_url: r#"http://project"web_url\with_backslash/"#.to_string(),
-                },
-                _ => panic!(),
-            },
+            token: default_access_token(),
+            origin,
         };
 
         let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
 
-        assert_eq!(
-            &captures["web_url"],
-            r#"http://project\"web_url\\with_backslash/"#
-        );
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"project="project \" name \\ \nTest""#));
     }
 
     #[test]
-    fn project_access_token_metric_match_re() {
-        let token = default_token!(ProjectAccessToken);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, AccessToken);
-
-        let (origin_type, origin_name, origin_web_url) = match origin {
-            TokenOrigin::Project {
-                project_name,
-                web_url,
-            } => ("project", project_name, web_url),
-            _ => panic!(),
+    fn project_origin_web_url_is_escaped() {
+        let mut web_url = String::from("http \" :www \\ ");
+        web_url.push_str("\nTest");
+        let origin = TokenOrigin::Project {
+            project_name: "project_name".to_string(),
+            web_url,
         };
 
-        assert_eq!(&captures["name"], token.name);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "project_access");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert_eq!(&captures["active"], token.active.to_string());
-        assert_eq!(&captures["revoked"], token.revoked.to_string());
-        assert_eq!(&captures["scopes"], token.scopes().unwrap());
-        assert_eq!(&captures["access_level"], format!("{}", token.access_level));
-        assert!(captures.name("expired").is_none());
-        assert!(captures.name("username").is_none());
-        assert_eq!(&captures["web_url"], origin_web_url);
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    fn group_access_token_metric_match_re() {
-        let token = default_token!(GroupAccessToken);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, AccessToken);
-
-        let (origin_type, origin_name, origin_web_url) = match origin {
-            TokenOrigin::Group {
-                group_name,
-                web_url,
-            } => ("group", group_name, web_url),
-            _ => panic!(),
+        let token = Token::AccessToken {
+            token: default_access_token(),
+            origin,
         };
 
-        assert_eq!(&captures["name"], token.name);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "group_access");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert_eq!(&captures["active"], token.active.to_string());
-        assert_eq!(&captures["revoked"], token.revoked.to_string());
-        assert_eq!(&captures["scopes"], token.scopes().unwrap());
-        assert_eq!(&captures["access_level"], format!("{}", token.access_level));
-        assert!(captures.name("expired").is_none());
-        assert!(captures.name("username").is_none());
-        assert_eq!(&captures["web_url"], origin_web_url);
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
+        let metric = String::try_from(&token).unwrap();
 
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"web_url="http \" :www \\ \nTest""#));
     }
 
     #[test]
-    fn user_personal_access_token_metric_match_re() {
-        let token = default_token!(UserPersonalAccessToken);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, PersonalAccessToken);
-
-        let (origin_type, origin_name) = match origin {
-            TokenOrigin::User { user_name } => ("user", user_name),
-            _ => panic!(),
+    fn group_origin_group_name_is_escaped() {
+        let mut group_name = String::from("group \" name \\ ");
+        group_name.push_str("\nTest");
+        let origin = TokenOrigin::Group {
+            group_name,
+            web_url: "NA".to_string(),
         };
 
-        assert_eq!(&captures["name"], token.name);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "user_personal_access");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert_eq!(&captures["active"], token.active.to_string());
-        assert_eq!(&captures["revoked"], token.revoked.to_string());
-        assert_eq!(&captures["scopes"], token.scopes().unwrap());
-        assert!(captures.name("access_level").is_none());
-        assert!(captures.name("expired").is_none());
-        assert!(captures.name("username").is_none());
-        assert!(captures.name("web_url").is_none());
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
+        let token = Token::AccessToken {
+            token: default_access_token(),
+            origin,
+        };
 
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"group="group \" name \\ \nTest""#));
     }
 
     #[test]
-    /// Check if the metric's value (the number of days before the token expires) is correct
+    fn group_origin_web_url_is_escaped() {
+        let mut web_url = String::from("http \" :www \\ ");
+        web_url.push_str("\nTest");
+        let origin = TokenOrigin::Group {
+            group_name: "group_name".to_string(),
+            web_url,
+        };
+
+        let token = Token::AccessToken {
+            token: default_access_token(),
+            origin,
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"web_url="http \" :www \\ \nTest""#));
+    }
+
+    #[test]
+    fn user_origin_user_name_is_escaped() {
+        let mut user_name = String::from("user \" name \\ ");
+        user_name.push_str("\nTest");
+        let origin = TokenOrigin::User { user_name };
+
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin,
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"user="user \" name \\ \nTest""#));
+    }
+
+    #[test]
+    fn project_service_account_origin_service_account_name_is_escaped() {
+        let mut service_account_name = String::from("project service\"account name\\ ");
+        service_account_name.push_str("\nTest");
+        let origin = TokenOrigin::ProjectServiceAccount {
+            project_name: "project_name".to_string(),
+            service_account_username: "none".to_string(),
+            service_account_name,
+            web_url: "NA".to_string(),
+        };
+
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin,
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(
+            metric.contains(r#"project_service_account="project service\"account name\\ \nTest""#)
+        );
+        dbg!(metric);
+    }
+
+    #[test]
+    fn project_service_account_origin_web_url_is_escaped() {
+        let mut web_url = String::from("http \" :project \\ ");
+        web_url.push_str("\nTest");
+        let origin = TokenOrigin::ProjectServiceAccount {
+            project_name: "none".to_string(),
+            service_account_name: "none".to_string(),
+            service_account_username: "none".to_string(),
+            web_url,
+        };
+
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin,
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"web_url="http \" :project \\ \nTest""#));
+    }
+
+    #[test]
+    fn group_service_account_origin_service_account_name_is_escaped() {
+        let mut service_account_name = String::from("group\\service\"account\\ ");
+        service_account_name.push_str("\nTest");
+        let origin = TokenOrigin::GroupServiceAccount {
+            group_name: "group_name".to_string(),
+            service_account_username: "none".to_string(),
+            service_account_name,
+            web_url: "NA".to_string(),
+        };
+
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin,
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"group_service_account="group\\service\"account\\ \nTest""#));
+    }
+
+    #[test]
+    fn group_service_account_origin_web_url_is_escaped() {
+        let mut web_url = String::from("http \" :group \\ ");
+        web_url.push_str("\nTest");
+        let origin = TokenOrigin::GroupServiceAccount {
+            group_name: "none".to_string(),
+            service_account_name: "none".to_string(),
+            service_account_username: "none".to_string(),
+            web_url,
+        };
+
+        let token = Token::PersonalAccessToken {
+            token: default_personal_access_token(),
+            origin,
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"web_url="http \" :group \\ \nTest""#));
+    }
+
+    #[test]
+    fn deploy_token_username_is_escaped() {
+        let mut token = default_deploy_token();
+        let mut username = String::from("user \" \\name \\");
+        username.push_str("\nTest");
+        token.username = username;
+
+        let token = Token::DeployToken {
+            token,
+            origin: default_project_origin(),
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"username="user \" \\name \\\nTest""#));
+    }
+
+    #[test]
+    fn pipeline_trigger_token_owner_username_is_escaped() {
+        let mut token = default_pipeline_trigger_token();
+        token.owner.username = "owner \" user\\name \\".to_string();
+        token.owner.username.push_str("\nTest");
+
+        let token = Token::PipelineTriggerToken {
+            token,
+            origin: default_project_origin(),
+        };
+
+        let metric = String::try_from(&token).unwrap();
+
+        // prometheus-scrape "unescapes" label values. So we use `contains()`
+        // to confirm that label values have been properly escaped
+        assert!(metric.contains(r#"username="owner \" user\\name \\\nTest""#));
+    }
+
+    #[test]
+    // Check if the metric's value (the number of days before the token expires) is correct
+    //
+    // We don't need to check every token type, since the metric calculation is the same for
+    // all of them. cf `impl TryFrom<&Token> for String`
     fn project_access_token_valid_days_remaining() {
         const DAYS: u64 = 44;
 
-        let token = default_token!(ProjectAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
-
-        // Customize the default token
-        token.expires_at = Some(
+        let mut access_token = default_access_token();
+        access_token.expires_at = Some(
             Timestamp::now()
                 .date()
                 .checked_add_std(DAYS.std_days())
                 .unwrap(),
         );
 
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["days"].parse().unwrap(), DAYS);
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if the metric's value (the number of days after the token expired) is correct
-    fn project_access_token_expired_days() {
-        const DAYS: u64 = 44;
-
-        let token = default_token!(ProjectAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
-
-        // Customize the default token
-        token.expires_at = Some(
-            Timestamp::now()
-                .date()
-                .checked_sub_std(DAYS.std_days())
-                .unwrap(),
-        );
-
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["days"].parse().unwrap(), -(DAYS as isize));
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if token scopes are correct
-    fn project_access_token_scopes() {
-        let token = default_token!(ProjectAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
-
-        // Customize the default token
-        token.scopes = vec![AccessTokenScope::Api, AccessTokenScope::WriteRepository];
-
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["scopes"], "[api,write_repository]");
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if token scopes are correct
-    fn user_personal_access_token_scopes() {
-        let token = default_token!(UserPersonalAccessToken);
-        let (mut token, origin) = destructure_token!(token, PersonalAccessToken);
-
-        // Customize the default token
-        token.scopes = vec![
-            PersonalAccessTokenScope::AdminMode,
-            PersonalAccessTokenScope::Api,
-            PersonalAccessTokenScope::ReadRepository,
-        ];
-
-        // Redefine {token} with our customized values
-        let token = Token::PersonalAccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["scopes"], "[admin_mode,api,read_repository]");
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if non expiring project token metrics are rendered correctly
-    fn project_access_token_no_expiration() {
-        let token = default_token!(ProjectAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
-
-        // Customize the default token
-        token.expires_at = None;
-
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(
-            &captures["days"].parse().unwrap(),
-            DEFAULT_TOKEN_VALIDITY_DAYS
-        );
-
-        assert!(captures.name("expires_at").is_none());
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if non expiring group token metrics are rendered correctly
-    fn group_access_token_no_expiration() {
-        let token = default_token!(GroupAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
-
-        // Customize the default token
-        token.expires_at = None;
-
-        // Redefine {token} with our customized values
         let token = Token::AccessToken {
-            token: token,
-            origin,
+            token: access_token,
+            origin: default_project_origin(),
         };
 
         let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples[0].value, Value::Untyped(44.0));
+    }
 
-        assert!(metric.ends_with('\n'));
+    #[test]
+    // Check if non expiring project token metrics are rendered correctly
+    //
+    // We don't need to check every token type, since the metric calculation is the same for
+    // all of them. cf `impl TryFrom<&Token> for String`
+    fn project_access_token_no_expiration() {
+        let mut deploy_token = default_deploy_token();
+        deploy_token.expires_at = None;
 
+        let token = Token::DeployToken {
+            token: deploy_token,
+            origin: default_group_origin(),
+        };
+
+        let metric = String::try_from(&token).unwrap();
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        let sample = &scrape.samples[0];
         assert_eq!(
-            &captures["days"].parse().unwrap(),
-            DEFAULT_TOKEN_VALIDITY_DAYS
+            sample.value,
+            Value::Untyped(DEFAULT_TOKEN_VALIDITY_DAYS as f64)
         );
 
-        assert!(captures.name("expires_at").is_none());
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        assert!(sample.labels.get("expires_at").is_none());
     }
 
     #[test]
-    /// Check if non expiring user token metrics are rendered correctly
-    fn user_personal_access_token_no_expiration() {
-        let token = default_token!(UserPersonalAccessToken);
-        let (mut token, origin) = destructure_token!(token, PersonalAccessToken);
+    // Check if a project pipeline trigger token with an expiry date with a 5 digits year is
+    // rendered correctly
+    //
+    // We don't need to check every token type, since the metric calculation is the same for
+    // all of them. cf `impl TryFrom<&Token> for String`
+    fn project_pipeline_trigger_token_expiry_year_10000() {
+        let mut pipeline_token = default_pipeline_trigger_token();
+        pipeline_token.expires_at = Some(Date::from_calendar_date(10_000, December, 31).unwrap());
 
-        // Customize the default token
-        token.expires_at = None;
-
-        // Redefine {token} with our customized values
-        let token = Token::PersonalAccessToken { token, origin };
+        let token = Token::PipelineTriggerToken {
+            token: pipeline_token,
+            origin: default_project_origin(),
+        };
 
         let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(
-            &captures["days"].parse().unwrap(),
-            DEFAULT_TOKEN_VALIDITY_DAYS
-        );
-
-        assert!(captures.name("expires_at").is_none());
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples[0].labels["expires_at"], "+10000-12-31");
     }
 
     #[test]
-    /// Check if a project token with an expiry date with a 5 digits year is rendered correctly
-    fn project_access_token_expiry_year_10000() {
-        let token = default_token!(ProjectAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
-
-        // Customize the default token
-        token.expires_at = Some(Date::from_calendar_date(10_000, December, 31).unwrap());
-
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["expires_at"], "+10000-12-31");
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if a group token with an expiry date with a 5 digits year is rendered correctly
-    fn group_access_token_expiry_year_10000() {
-        let token = default_token!(GroupAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
-
-        // Customize the default token
-        token.expires_at = Some(Date::from_calendar_date(10_000, December, 31).unwrap());
-
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["expires_at"], "+10000-12-31");
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if a user token with an expiry date with a 5 digits year is rendered correctly
-    fn user_personal_access_token_expiry_year_10000() {
-        let token = default_token!(UserPersonalAccessToken);
-        let (mut token, origin) = destructure_token!(token, PersonalAccessToken);
-
-        // Customize the default token
-        token.expires_at = Some(Date::from_calendar_date(10_000, December, 31).unwrap());
-
-        // Redefine {token} with our customized values
-        let token = Token::PersonalAccessToken { token, origin };
-
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["expires_at"], "+10000-12-31");
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    /// Check if a project token with an expiry date with a 6 digits year is rendered correctly
+    // Check if a project access token with an expiry date with a 6 digits year is rendered correctly
+    //
+    // We don't need to check every token type, since the metric calculation is the same for
+    // all of them. cf `impl TryFrom<&Token> for String`
     fn project_access_token_expiry_year_250000() {
-        let token = default_token!(ProjectAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
+        let mut project_token = default_access_token();
+        project_token.expires_at = Some(Date::from_calendar_date(250_000, June, 29).unwrap());
 
-        // Customize the default token
-        token.expires_at = Some(Date::from_calendar_date(250_000, December, 31).unwrap());
-
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
+        let token = Token::AccessToken {
+            token: project_token,
+            origin: default_project_origin(),
+        };
 
         let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["expires_at"], "+250000-12-31");
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples[0].labels["expires_at"], "+250000-06-29");
     }
 
     #[test]
-    /// Check if a group token with an expiry date with a 6 digits year is rendered correctly
-    fn group_access_token_expiry_year_250000() {
-        let token = default_token!(GroupAccessToken);
-        let (mut token, origin) = destructure_token!(token, AccessToken);
+    fn access_token_one_scope_is_valid() {
+        let mut access_token = default_access_token();
+        access_token.scopes = vec![AccessTokenScope::ReadApi];
 
-        // Customize the default token
-        token.expires_at = Some(Date::from_calendar_date(250_000, December, 31).unwrap());
-
-        // Redefine {token} with our customized values
-        let token = Token::AccessToken { token, origin };
+        let token = Token::AccessToken {
+            token: access_token,
+            origin: default_project_origin(),
+        };
 
         let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        assert_eq!(&captures["expires_at"], "+250000-12-31");
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples[0].labels["scopes"], "[read_api]");
     }
 
     #[test]
-    /// Check if a user token with an expiry date with a 6 digits year is rendered correctly
-    fn user_personal_access_token_expiry_year_250000() {
-        let token = default_token!(UserPersonalAccessToken);
-        let (mut token, origin) = destructure_token!(token, PersonalAccessToken);
+    fn access_token_multiple_scopes_are_valid() {
+        let mut access_token = default_access_token();
+        access_token.scopes = vec![
+            AccessTokenScope::WriteRegistry,
+            AccessTokenScope::Api,
+            AccessTokenScope::CreateRunner,
+        ];
 
-        // Customize the default token
-        token.expires_at = Some(Date::from_calendar_date(250_000, December, 31).unwrap());
-
-        // Redefine {token} with our customized values
-        let token = Token::PersonalAccessToken { token, origin };
+        let token = Token::AccessToken {
+            token: access_token,
+            origin: default_project_origin(),
+        };
 
         let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(
+            scrape.samples[0].labels["scopes"],
+            "[write_registry,api,create_runner]"
+        );
+    }
 
-        assert!(metric.ends_with('\n'));
+    #[test]
+    fn personal_access_token_one_scope_is_valid() {
+        let mut personal_access_token = default_personal_access_token();
+        personal_access_token.scopes = vec![PersonalAccessTokenScope::ReadApi];
 
-        assert_eq!(&captures["expires_at"], "+250000-12-31");
+        let token = Token::PersonalAccessToken {
+            token: personal_access_token,
+            origin: default_user_origin(),
+        };
 
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
+        let metric = String::try_from(&token).unwrap();
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples[0].labels["scopes"], "[read_api]");
+    }
+
+    #[test]
+    fn personal_access_token_mutiple_scopes_are_valid() {
+        let mut personal_access_token = default_personal_access_token();
+        personal_access_token.scopes = vec![
+            PersonalAccessTokenScope::ReadApi,
+            PersonalAccessTokenScope::Sudo,
+            PersonalAccessTokenScope::AiFeatures,
+        ];
+
+        let token = Token::PersonalAccessToken {
+            token: personal_access_token,
+            origin: default_user_origin(),
+        };
+
+        let metric = String::try_from(&token).unwrap();
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(
+            scrape.samples[0].labels["scopes"],
+            "[read_api,sudo,ai_features]"
+        );
+    }
+
+    #[test]
+    fn deploy_token_one_scope_is_valid() {
+        let mut deploy_token = default_deploy_token();
+        deploy_token.scopes = vec![DeployTokenScope::ReadRegistry];
+
+        let token = Token::DeployToken {
+            token: deploy_token,
+            origin: default_group_origin(),
+        };
+
+        let metric = String::try_from(&token).unwrap();
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(scrape.samples[0].labels["scopes"], "[read_registry]");
+    }
+
+    #[test]
+    fn deploy_token_mutiple_scopes_are_valid() {
+        let mut deploy_token = default_deploy_token();
+        deploy_token.scopes = vec![
+            DeployTokenScope::ReadRepository,
+            DeployTokenScope::WriteVirtualRegistry,
+        ];
+
+        let token = Token::DeployToken {
+            token: deploy_token,
+            origin: default_group_origin(),
+        };
+
+        let metric = String::try_from(&token).unwrap();
+        let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
+        assert_eq!(
+            scrape.samples[0].labels["scopes"],
+            "[read_repository,write_virtual_registry]"
+        );
     }
 
     #[derive(Debug, Deserialize)]
@@ -915,205 +1042,5 @@ mod tests {
         let result: Result<TestDate, serde_json::Error> =
             serde_json::from_str(r#"{"date": "2020-02-64T00:00:00.000Z"}"#);
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn project_deploy_token_metric_match_re() {
-        let token = default_token!(ProjectDeployToken);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, DeployToken);
-
-        let (origin_type, origin_name, web_url) = match origin {
-            TokenOrigin::Project {
-                project_name,
-                web_url,
-            } => ("project", project_name, web_url),
-            _ => panic!(),
-        };
-
-        assert_eq!(&captures["name"], token.name);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "project_deploy");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert!(&captures.name("active").is_none());
-        assert_eq!(&captures["revoked"], token.revoked.to_string());
-        assert_eq!(&captures["scopes"], token.scopes().unwrap());
-        assert!(&captures.name("access_level").is_none());
-        assert_eq!(&captures["expired"], token.expired.to_string());
-        assert_eq!(&captures["username"], token.username);
-        assert_eq!(&captures["web_url"], web_url);
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    fn group_deploy_token_metric_match_re() {
-        let token = default_token!(GroupDeployToken);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, DeployToken);
-
-        let (origin_type, origin_name, web_url) = match origin {
-            TokenOrigin::Group {
-                group_name,
-                web_url,
-            } => ("group", group_name, web_url),
-            _ => panic!(),
-        };
-
-        assert_eq!(&captures["name"], token.name);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "group_deploy");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert!(&captures.name("active").is_none());
-        assert_eq!(&captures["revoked"], token.revoked.to_string());
-        assert_eq!(&captures["scopes"], token.scopes().unwrap());
-        assert!(&captures.name("access_level").is_none());
-        assert_eq!(&captures["expired"], token.expired.to_string());
-        assert_eq!(&captures["username"], token.username);
-        assert_eq!(&captures["web_url"], web_url);
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    fn project_pipeline_trigger_token_metric_match_re() {
-        let token = default_token!(ProjectPipelineTriggerToken);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, PipelineTriggerToken);
-
-        let (origin_type, origin_name, web_url) = match origin {
-            TokenOrigin::Project {
-                project_name,
-                web_url,
-            } => ("project", project_name, web_url),
-            _ => panic!(),
-        };
-
-        assert_eq!(&captures["name"], token.description);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "project_pipeline_trigger");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert!(&captures.name("active").is_none());
-        assert!(&captures.name("revoked").is_none());
-        assert!(&captures.name("scopes").is_none());
-        assert!(&captures.name("access_level").is_none());
-        assert!(&captures.name("expired").is_none());
-        assert_eq!(&captures["username"], token.owner.username);
-        assert_eq!(&captures["web_url"], web_url);
-
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    fn project_service_account_personal_access_token_metric_match_re() {
-        let token = default_token!(ProjectServiceAccountPersonalAccess);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, PersonalAccessToken);
-
-        let (origin_type, origin_name, web_url) = match origin {
-            TokenOrigin::ProjectServiceAccount {
-                web_url,
-                service_account_name,
-                ..
-            } => ("project_service_account", service_account_name, web_url),
-            _ => panic!(),
-        };
-
-        assert_eq!(&captures["name"], token.name);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "project_service_account_personal_access");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert_eq!(&captures["active"], token.active.to_string());
-        assert_eq!(&captures["revoked"], token.revoked.to_string());
-        assert_eq!(&captures["scopes"], token.scopes().unwrap());
-        assert!(&captures.name("access_level").is_none());
-        assert!(&captures.name("expired").is_none());
-        assert!(&captures.name("username").is_none());
-        assert_eq!(&captures["web_url"], web_url);
-
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
-    }
-
-    #[test]
-    fn group_service_account_personal_access_token_metric_match_re() {
-        let token = default_token!(GroupServiceAccountPersonalAccess);
-        let metric = String::try_from(&token).unwrap();
-        let captures = get_captures!(&metric);
-
-        assert!(metric.ends_with('\n'));
-
-        let (token, origin) = destructure_token!(&token, PersonalAccessToken);
-
-        let (origin_type, origin_name, web_url) = match origin {
-            TokenOrigin::GroupServiceAccount {
-                web_url,
-                service_account_name,
-                ..
-            } => ("group_service_account", service_account_name, web_url),
-            _ => panic!(),
-        };
-
-        assert_eq!(&captures["name"], token.name);
-        assert_eq!(&captures["id"], token.id.to_string());
-        assert_eq!(&captures["type"], "group_service_account_personal_access");
-        assert_eq!(&captures["origin_type"], origin_type);
-        assert_eq!(&captures["origin_name"], origin_name);
-        assert_eq!(&captures["active"], token.active.to_string());
-        assert_eq!(&captures["revoked"], token.revoked.to_string());
-        assert_eq!(&captures["scopes"], token.scopes().unwrap());
-        assert!(&captures.name("access_level").is_none());
-        assert!(&captures.name("expired").is_none());
-        assert!(&captures.name("username").is_none());
-        assert_eq!(&captures["web_url"], web_url);
-
-        assert_eq!(
-            &captures["expires_at"],
-            token.expires_at.unwrap().to_string()
-        );
-
-        let samples = Scrape::parse(std::iter::once(Ok(metric))).unwrap().samples;
-        assert_eq!(samples.len(), 1);
     }
 }

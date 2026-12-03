@@ -874,13 +874,11 @@ dependencies = [
 
 [[package]]
 name = "parse_link_header"
-version = "0.4.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4eb9c7a76731a2792f9b97fb34c1e774fff008badcd449d61fcdacb7a912392b"
+checksum = "b27b7f59a62e6bdd9fe4c1c6929aad632d78a06884ec2fccb218991088d73400"
 dependencies = [
  "http",
- "lazy_static",
- "regex",
 ]
 
 [[package]]
@@ -1038,8 +1036,6 @@ version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d"
 dependencies = [
- "aho-corasick",
- "memchr",
  "regex-automata",
  "regex-syntax",
 ]

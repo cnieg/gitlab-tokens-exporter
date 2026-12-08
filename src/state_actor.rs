@@ -112,11 +112,19 @@ where
 
         // We are now going get service accounts
         let service_accounts_url = item.service_accounts_url();
-        let service_accounts: Vec<ServiceAccount> = get_paginated_items(&service_accounts_url)
-            .await
-            .with_context(|| {
-                format!("failed to get service accounts from {service_accounts_url}")
-            })?;
+        let service_accounts: Vec<ServiceAccount> =
+            match get_paginated_items(&service_accounts_url).await {
+                Ok(service_accounts) => service_accounts,
+                Err(err) if is_forbidden_or_not_found(&err) => {
+                    warn!("skipping service accounts ({service_accounts_url}): {err:#}");
+                    Vec::new()
+                }
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        format!("failed to get service accounts from {service_accounts_url}")
+                    });
+                }
+            };
 
         #[expect(
             clippy::shadow_unrelated,
@@ -157,19 +165,42 @@ async fn get_token_metrics_for_origin<T>(
 where
     T: DeserializeOwned + SpecificToken + Send + 'static,
 {
-    let tokens: Vec<T> = get_paginated_items(&url).await.with_context(|| {
-        format!(
-            "failed to get {} {} tokens",
-            origin.type_name(),
-            T::type_name()
-        )
-    })?;
+    let tokens: Vec<T> = match get_paginated_items(&url).await {
+        Ok(tokens) => tokens,
+        Err(err) if is_forbidden_or_not_found(&err) => {
+            warn!(
+                "skipping {} {} tokens ({url}): {err:#}",
+                origin.type_name(),
+                T::type_name()
+            );
+            return Ok(String::new());
+        }
+        Err(err) => {
+            return Err(err).with_context(|| {
+                format!(
+                    "failed to get {} {} tokens",
+                    origin.type_name(),
+                    T::type_name()
+                )
+            });
+        }
+    };
 
     tokens
         .into_iter()
         .filter(|token| !(CONFIG.skip_non_expiring_tokens && token.is_non_expiring()))
         .map(|token| String::try_from(&token.into_token(origin.clone())))
         .collect()
+}
+
+/// Returns `true` if `err` was caused by a `403 Forbidden` or `404 Not Found` response
+fn is_forbidden_or_not_found(err: &anyhow::Error) -> bool {
+    err.chain()
+        .filter_map(|cause| cause.downcast_ref::<reqwest::Error>())
+        .filter_map(reqwest::Error::status)
+        .any(|status| {
+            status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::NOT_FOUND
+        })
 }
 
 #[instrument(skip_all, err)]

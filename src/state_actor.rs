@@ -10,7 +10,7 @@ use tracing::{debug, error, info, instrument, warn};
 
 use crate::config::CONFIG;
 use crate::gitlab::group::Group;
-use crate::gitlab::pagination::get_paginated_items;
+use crate::gitlab::pagination::{Fetch, get_paginated_items};
 use crate::gitlab::project::Project;
 use crate::gitlab::root_resource::GitlabRootResource;
 use crate::gitlab::service_account::ServiceAccount;
@@ -70,7 +70,7 @@ where
     let mut time = Instant::now();
     let mut res = String::new();
 
-    let items: Vec<T> = get_paginated_items(&T::first_url())
+    let items: Vec<T> = get_paginated_items(&T::first_url(), Fetch::All)
         .await
         .with_context(|| format!("failed to get {}s", T::resource_type_name()))?;
 
@@ -112,11 +112,14 @@ where
 
         // We are now going get service accounts
         let service_accounts_url = item.service_accounts_url();
-        let service_accounts: Vec<ServiceAccount> = get_paginated_items(&service_accounts_url)
-            .await
-            .with_context(|| {
-                format!("failed to get service accounts from {service_accounts_url}")
-            })?;
+        let service_accounts: Vec<ServiceAccount> = get_paginated_items(
+            &service_accounts_url,
+            Fetch::AllowDisabled(format!(
+                "skipping service accounts ({service_accounts_url})"
+            )),
+        )
+        .await
+        .with_context(|| format!("failed to get service accounts from {service_accounts_url}"))?;
 
         #[expect(
             clippy::shadow_unrelated,
@@ -157,7 +160,16 @@ async fn get_token_metrics_for_origin<T>(
 where
     T: DeserializeOwned + SpecificToken + Send + 'static,
 {
-    let tokens: Vec<T> = get_paginated_items(&url).await.with_context(|| {
+    let tokens: Vec<T> = get_paginated_items(
+        &url,
+        Fetch::AllowDisabled(format!(
+            "skipping {} {} tokens ({url})",
+            origin.type_name(),
+            T::type_name()
+        )),
+    )
+    .await
+    .with_context(|| {
         format!(
             "failed to get {} {} tokens",
             origin.type_name(),
@@ -189,7 +201,7 @@ async fn get_users_tokens_metrics() -> Result<String, anyhow::Error> {
         let time = Instant::now();
         info!("getting {}s", User::resource_type_name());
 
-        let users: Vec<User> = get_paginated_items(&User::first_url())
+        let users: Vec<User> = get_paginated_items(&User::first_url(), Fetch::All)
             .await
             .context("failed to get users")?;
 
@@ -214,7 +226,7 @@ async fn get_users_tokens_metrics() -> Result<String, anyhow::Error> {
             .collect();
 
         let mut personnal_access_tokens: Vec<PersonalAccessToken> =
-            get_paginated_items(&PersonalAccessToken::first_url())
+            get_paginated_items(&PersonalAccessToken::first_url(), Fetch::All)
                 .await
                 .context("failed to get personnal access tokens")?;
 

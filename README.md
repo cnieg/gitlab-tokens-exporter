@@ -57,8 +57,8 @@ The exporter only sends `GET` requests. Each token type comes from its own API e
 | `project_deploy` | [`GET /projects/:id/deploy_tokens`](https://docs.gitlab.com/api/deploy_tokens/#list-project-deploy-tokens) | Maintainer |
 | `group_deploy` | [`GET /groups/:id/deploy_tokens`](https://docs.gitlab.com/api/deploy_tokens/#list-group-deploy-tokens) | Maintainer |
 | `project_pipeline_trigger` | [`GET /projects/:id/triggers`](https://docs.gitlab.com/api/pipeline_triggers/#list-project-trigger-tokens) | Maintainer (1) |
-| `project_service_account_personal_access` | [`GET /projects/:id/service_accounts`](https://docs.gitlab.com/api/service_accounts/#list-all-project-service-accounts), then `GET /projects/:id/service_accounts/:user_id/personal_access_tokens` | Maintainer (2) |
-| `group_service_account_personal_access` | [`GET /groups/:id/service_accounts`](https://docs.gitlab.com/api/service_accounts/#list-all-group-service-accounts), then `GET /groups/:id/service_accounts/:user_id/personal_access_tokens` | Owner (2) |
+| `project_service_account_personal_access` | [`GET /projects/:id/service_accounts`](https://docs.gitlab.com/api/service_accounts/#list-all-project-service-accounts), then [`GET /projects/:id/service_accounts/:user_id/personal_access_tokens`](https://docs.gitlab.com/api/service_accounts/#list-all-personal-access-tokens-for-a-project-service-account) | Maintainer (2) |
+| `group_service_account_personal_access` | [`GET /groups/:id/service_accounts`](https://docs.gitlab.com/api/service_accounts/#list-all-group-service-accounts), then [`GET /groups/:id/service_accounts/:user_id/personal_access_tokens`](https://docs.gitlab.com/api/service_accounts/#list-all-personal-access-tokens-for-a-group-service-account) | Owner (2) |
 | `user_personal_access` | [`GET /users`](https://docs.gitlab.com/api/users/#list-all-users) and [`GET /personal_access_tokens`](https://docs.gitlab.com/api/personal_access_tokens/#list-all-personal-access-tokens) | Administrator (3) |
 
 To find the projects and groups, the exporter also calls `GET /user`, `GET /projects`, `GET /groups` and `GET /groups/:id`.
@@ -88,8 +88,6 @@ With `OWNED_ENTITIES_ONLY=yes`, only the projects and groups where the token's u
 A step-by-step example, with a dedicated group service account and a fine-grained token, is in [this comment](https://github.com/cnieg/gitlab-tokens-exporter/issues/253#issuecomment-6862792173).
 
 ## Known limitations
-
-To get the users tokens, the token used to connect to gitlab must have `is_admin`
 
 When launching the exporter, it will first get infos on **all** the gitlab tokens (unless `OWNED_ENTITIES_ONLY` is set to `yes`), so it can take some time depending on the number of projects/groups/users to scan.<br />
 

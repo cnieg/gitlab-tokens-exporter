@@ -245,6 +245,35 @@ impl Token {
         }
     }
 
+    /// Returns additional labels
+    ///
+    /// Only for [`PersonalAccessToken`] which are from a project or a group service account
+    pub fn origin_details(&self) -> String {
+        let Self::PersonalAccessToken { origin, .. } = self else {
+            return String::new();
+        };
+
+        match origin {
+            TokenOrigin::Project { .. } | TokenOrigin::Group { .. } | TokenOrigin::User { .. } => {
+                String::new()
+            }
+            TokenOrigin::GroupServiceAccount {
+                group_name,
+                service_account_username,
+                ..
+            } => format!(
+                "group_name=\"{group_name}\",service_account_username=\"{service_account_username}\","
+            ),
+            TokenOrigin::ProjectServiceAccount {
+                project_name,
+                service_account_username,
+                ..
+            } => format!(
+                "project_name=\"{project_name}\",service_account_username=\"{service_account_username}\","
+            ),
+        }
+    }
+
     /// Returns the token's origin type as a string slice
     pub const fn origin_type(&self) -> &str {
         let origin = match self {

@@ -28,12 +28,14 @@ impl TryFrom<&Token> for String {
             id=\"{}\",\
             type=\"{}\",\
             {}=\"{}\",\
+            {}\
             {}",
             escape_label_value(token.name()),
             token.id(),
             token.type_(),
             token.origin_type(),
             escape_label_value(token.origin_value()),
+            token.origin_details(),
             token.labels().context("failed to generate token labels")?,
         )
         .context("failed to write token details to `res`")?;
@@ -254,6 +256,9 @@ mod tests {
         assert_eq!(sample.labels["type"], token.type_());
         assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("project_name").is_none());
+        assert!(sample.labels.get("group_name").is_none());
+        assert!(sample.labels.get("service_account_username").is_none());
         assert_eq!(sample.labels["active"], access_token.active.to_string());
         assert_eq!(sample.labels["revoked"], access_token.revoked.to_string());
         assert_eq!(sample.labels["scopes"], access_token.scopes().unwrap());
@@ -291,6 +296,9 @@ mod tests {
         assert_eq!(sample.labels["type"], token.type_());
         assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("project_name").is_none());
+        assert!(sample.labels.get("group_name").is_none());
+        assert!(sample.labels.get("service_account_username").is_none());
         assert_eq!(sample.labels["active"], access_token.active.to_string());
         assert_eq!(sample.labels["revoked"], access_token.revoked.to_string());
         assert_eq!(sample.labels["scopes"], access_token.scopes().unwrap());
@@ -328,6 +336,9 @@ mod tests {
         assert_eq!(sample.labels["type"], token.type_());
         assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("project_name").is_none());
+        assert!(sample.labels.get("group_name").is_none());
+        assert!(sample.labels.get("service_account_username").is_none());
         assert_eq!(sample.labels["active"], pat.active.to_string());
         assert_eq!(sample.labels["revoked"], pat.revoked.to_string());
         assert_eq!(sample.labels["scopes"], pat.scopes().unwrap());
@@ -362,6 +373,9 @@ mod tests {
         assert_eq!(sample.labels["type"], token.type_());
         assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("project_name").is_none());
+        assert!(sample.labels.get("group_name").is_none());
+        assert!(sample.labels.get("service_account_username").is_none());
         assert!(sample.labels.get("active").is_none());
         assert_eq!(sample.labels["revoked"], deploy_token.revoked.to_string());
         assert_eq!(sample.labels["scopes"], deploy_token.scopes().unwrap());
@@ -396,6 +410,9 @@ mod tests {
         assert_eq!(sample.labels["type"], token.type_());
         assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("project_name").is_none());
+        assert!(sample.labels.get("group_name").is_none());
+        assert!(sample.labels.get("service_account_username").is_none());
         assert!(sample.labels.get("active").is_none());
         assert_eq!(sample.labels["revoked"], deploy_token.revoked.to_string());
         assert_eq!(sample.labels["scopes"], deploy_token.scopes().unwrap());
@@ -430,6 +447,9 @@ mod tests {
         assert_eq!(sample.labels["type"], token.type_());
         assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert!(sample.labels.get("project_name").is_none());
+        assert!(sample.labels.get("group_name").is_none());
+        assert!(sample.labels.get("service_account_username").is_none());
         assert!(sample.labels.get("active").is_none());
         assert!(sample.labels.get("revoked").is_none());
         assert!(sample.labels.get("scopes").is_none());
@@ -453,6 +473,14 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         let (pat, origin) = destructure_token!(token, PersonalAccessToken);
+        let (project_name, sa_username) = match origin {
+            TokenOrigin::ProjectServiceAccount {
+                project_name,
+                service_account_username,
+                ..
+            } => (project_name, service_account_username),
+            _ => unreachable!(),
+        };
 
         let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
         assert_eq!(scrape.samples.len(), 1);
@@ -462,8 +490,9 @@ mod tests {
         assert_eq!(sample.labels["name"], pat.name);
         assert_eq!(sample.labels["id"], pat.id.to_string());
         assert_eq!(sample.labels["type"], token.type_());
-        assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert_eq!(sample.labels["project_name"], *project_name);
+        assert_eq!(sample.labels["service_account_username"], *sa_username);
         assert_eq!(sample.labels["active"], pat.active.to_string());
         assert_eq!(sample.labels["revoked"], pat.revoked.to_string());
         assert_eq!(sample.labels["scopes"], pat.scopes().unwrap());
@@ -487,6 +516,14 @@ mod tests {
         assert!(metric.ends_with('\n'));
 
         let (pat, origin) = destructure_token!(token, PersonalAccessToken);
+        let (group_name, sa_username) = match origin {
+            TokenOrigin::GroupServiceAccount {
+                group_name,
+                service_account_username,
+                ..
+            } => (group_name, service_account_username),
+            _ => unreachable!(),
+        };
 
         let scrape = Scrape::parse(std::iter::once(Ok(metric))).unwrap();
         assert_eq!(scrape.samples.len(), 1);
@@ -496,8 +533,9 @@ mod tests {
         assert_eq!(sample.labels["name"], pat.name);
         assert_eq!(sample.labels["id"], pat.id.to_string());
         assert_eq!(sample.labels["type"], token.type_());
-        assert!(sample.labels.get(token.origin_type()).is_some());
         assert_eq!(sample.labels[token.origin_type()], token.origin_value());
+        assert_eq!(sample.labels["group_name"], *group_name);
+        assert_eq!(sample.labels["service_account_username"], *sa_username);
         assert_eq!(sample.labels["active"], pat.active.to_string());
         assert_eq!(sample.labels["revoked"], pat.revoked.to_string());
         assert_eq!(sample.labels["scopes"], pat.scopes().unwrap());

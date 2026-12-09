@@ -4,7 +4,7 @@ use anyhow::Context as _;
 use core::{fmt::Write as _, ops::Sub as _};
 use std::borrow::Cow;
 use time::UtcDateTime;
-use tracing::{info, instrument};
+use tracing::{debug, instrument};
 
 use crate::gitlab::token::Token;
 
@@ -51,7 +51,7 @@ impl TryFrom<&Token> for String {
                 .context("failed to write default token validity days to `res`")?;
         }
 
-        info!("{}", res.replace('\n', ""));
+        debug!("{}", res.replace('\n', ""));
         Ok(res)
     }
 }

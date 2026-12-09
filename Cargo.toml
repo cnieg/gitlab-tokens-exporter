@@ -13,7 +13,7 @@ anyhow = { version = "1.0.105", default-features = false, features = ["std"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 chrono = { version = "0.4.45", default-features = false, features = ["alloc", "clock", "std"] }
 dotenvy = { version = "0.15.7", default-features = false }
-parse_link_header = { version = "0.4.1", default-features = false, features = ["http"] }
+parse_link_header = { version = "0.5.1", default-features = false, features = ["http"] }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 reqwest-middleware = { version = "0.5.2", default-features = false }

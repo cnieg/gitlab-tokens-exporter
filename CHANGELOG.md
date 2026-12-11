@@ -6,6 +6,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [4.0.0] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- *(typo)* Hardcoded type ([58a564e](58a564efae2ecf32906be49ea4f8e9250e64126b))
+
+### 💼 Other
+
+- Configure `global-min-publish-age` ([61bb614](61bb61483fbec51ca55846b29bbdfab7a5e36671))
+
+### 🚜 Refactor
+
+- Use a semaphore to better control concurrent requests ([6e6f904](6e6f904a5e99f59a4b813e225ac6f681005531ac))
+- [**breaking**] GitLab tokens handling and Prometheus metrics generation ([acd465b](acd465bb6eec9c212571b81dfe455c52d7801bae))
+
+### 🎨 Styling
+
+- *(clippy)* Allow `rest_pattern_accessible_field` lint ([e05715b](e05715b45bba53f3f165326f6fe94c05aad0795d))
+- *(clippy)* Remove unfulfilled lint ([9be60ba](9be60ba943be46392753375ec7412026e990d9ba))
+- Rename structs ([4faf742](4faf7428de2490893f9701420ce2455742e1b229))
+- *(git-cliff)* Include commit IDs in the changelog ([0345a66](0345a662e7910ac062d949842d27bd19fd8fe415))
+
+### ⚙️ Miscellaneous Tasks
+
+- *(deps)* Update alpine docker tag to v3.24.2 ([b280d87](b280d871c8ca0c747f6f45a6fa14fe8ec8f9e8c3))
+- *(deps)* Update docker/setup-buildx-action action to v4.4.1 ([f89912a](f89912a67c53bd6293ea49b34d0983263604dc4c))
+- *(deps)* Update docker/build-push-action action to v7.4.0 ([81afe92](81afe920bde4f4487f01d2d4f349cf4d16de7bfe))
+- *(deps)* Update release-plz/action action to v0.5.139 ([9322ae7](9322ae790965b22b3eb811868ac9ff3eb801c471))
+- *(deps)* Update rust docker tag to v1.99.0 ([5b9cb9d](5b9cb9ddf2f794ccc09adfa50cb4e7aead4c97bf))
+- *(deps)* Update rust crate tokio to v1.54.1 ([f712cc8](f712cc8ae45742881c8ed32a4ea0bcbc8ae1d51f))
+- *(deps)* Update rust crate serde_json to v1.0.154 ([5c637a7](5c637a75ac641c2e9532e4452ed146f8bf6e7c1c))
+- *(deps)* Update alpine docker tag to v3.24.3 ([534624b](534624b13284a58ee820c9727ec26c8e8622c250))
+- *(deps)* Update release-plz/action action to v0.5.148 ([812d526](812d526b172d1afeb75f88b7432231a2b4958714))
+- *(deps)* Update docker/login-action action to v4.7.0 ([2f78a0b](2f78a0bc67973a95a05f43b8d6aa82bd0035e3c3))
+- *(deps)* Update rust docker tag to v1.99.1 ([2b8dc86](2b8dc86e8c59de9c60ef465f7029dc3ae2cc88ef))
+- *(deps)* Update rust docker tag to v1.100.0 ([c86905f](c86905fa8bc7f3d4e9764f6d5f6177b921abaf7e))
+- Split `token.rs` into multiple files ([562eadd](562eadd0bb1ed3e630ee6e845e7905c3a49f4f4d))
+- Add security audit ([8ef03a1](8ef03a1e763263f7716395d5d8cce9bad1bc52eb))
+- *(release-plz)* Disable auto dependencies update ([f5291b9](f5291b9476e5b6d17e5a24e005bb8fb4ea8c9972))
+- Use explicit dependency versions ([b6fa7f9](b6fa7f94adfd66dc657d0b8408410f9b65401227))
+- Update indirect dependencies ([e1194ba](e1194bad58cbfe4ca134f8230ba7ce3475879209))
 ## [3.3.2] - 2026-09-14
 
 ### 🐛 Bug Fixes

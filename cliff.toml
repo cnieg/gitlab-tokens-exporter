@@ -17,7 +17,7 @@ body = """
         - {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
             {% if commit.breaking %}[**breaking**] {% endif %}\
             {{ commit.message | upper_first }} \
-            ([{{ commit.id | truncate(length=7, end="") }}]({{ commit.id }}))\
+            ([{{ commit.id | truncate(length=7, end="") }}]({{ "https://github.com/cnieg/gitlab-tokens-exporter/commit/" ~ commit.id }}))\
     {% endfor %}
 {% endfor %}
 """

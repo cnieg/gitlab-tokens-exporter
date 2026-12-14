@@ -868,9 +868,9 @@ dependencies = [
 
 [[package]]
 name = "parse_link_header"
-version = "0.4.3"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea268bbfa973f67b2ae358da61c30a2a311b56992643197521cd18315e82bcf1"
+checksum = "ebcfe88fd9bd48357f22de4899b780bb91cb1c71a65c177cd5cf4277cc30e80b"
 dependencies = [
  "http",
 ]

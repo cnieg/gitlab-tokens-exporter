@@ -14,4 +14,4 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: rustsec/actions/cargo-audit-install@1d0b89e904527e962e0423d2add11ea2208817bc
-      - run: cargo audit
+      - run: cargo audit -D warnings -D unmaintained -D unsound -D yanked

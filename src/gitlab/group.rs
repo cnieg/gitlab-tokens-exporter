@@ -102,7 +102,7 @@ impl Group {
                     .lock()
                     .unwrap()
                     .entry(group_from_gitlab.id)
-                    .or_insert_with(|| group_from_gitlab.clone())
+                    .or_insert_with(|| group_from_gitlab)
                     .clone();
 
                 debug!("group id {parent_group_id} inserted in cache");

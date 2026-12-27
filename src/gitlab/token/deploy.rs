@@ -59,7 +59,7 @@ impl core::fmt::Display for DeployTokenScope {
             Self::ReadPackageRegistry => write!(f, "read_package_registry"),
             Self::ReadRegistry => write!(f, "read_registry"),
             Self::ReadRepository => write!(f, "read_repository"),
-            Self::ReadVirtualRegistry => write!(f, "read_virtual_repository"),
+            Self::ReadVirtualRegistry => write!(f, "read_virtual_registry"),
             Self::WritePackageRegistry => write!(f, "write_package_registry"),
             Self::WriteRegistry => write!(f, "write_registry"),
             Self::WriteVirtualRegistry => write!(f, "write_virtual_registry"),

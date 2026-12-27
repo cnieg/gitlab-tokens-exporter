@@ -123,7 +123,7 @@ impl core::fmt::Display for AccessTokenScope {
             Self::ReadObservability => write!(f, "read_observability"),
             Self::ReadRegistry => write!(f, "read_registry"),
             Self::ReadRepository => write!(f, "read_repository"),
-            Self::ReadVirtualRegistry => write!(f, "read_virtual_repository"),
+            Self::ReadVirtualRegistry => write!(f, "read_virtual_registry"),
             Self::SelfRotate => write!(f, "self_rotate"),
             Self::WriteObservability => write!(f, "write_observability"),
             Self::WriteRegistry => write!(f, "write_registry"),

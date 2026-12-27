@@ -30,8 +30,6 @@ pub enum ActorState {
     Loaded(String),
     /// First state when the program starts
     Loading,
-    /// Used when no token has been found
-    NoToken,
 }
 
 /// Defines the messages handled by the state actor
@@ -402,12 +400,7 @@ pub async fn gitlab_tokens_actor(
                 debug!("received Message::Set");
                 match gitlab_data {
                     Ok(data) => {
-                        if data.is_empty() {
-                            warn!("no token has been found");
-                            state = ActorState::NoToken;
-                        } else {
-                            state = ActorState::Loaded(data);
-                        }
+                        state = ActorState::Loaded(data);
                     }
                     Err(err) => state = ActorState::Error(err),
                 }

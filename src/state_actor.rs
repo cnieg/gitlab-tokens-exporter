@@ -90,7 +90,7 @@ where
     let mut set: JoinSet<Result<Vec<Token>, anyhow::Error>> = JoinSet::new();
 
     for item in items {
-        let origin = item.token_origin().await?;
+        let origin = item.token_origin();
 
         set.spawn(get_tokens_for_origin::<AccessToken>(
             item.access_tokens_url(),
@@ -123,7 +123,7 @@ where
         )]
         for service_account in service_accounts {
             let service_account_pat_url = item.service_account_pat_url(service_account.id);
-            let origin = item.service_account_origin(&service_account).await?;
+            let origin = item.service_account_origin(&service_account);
             set.spawn(get_tokens_for_origin::<PersonalAccessToken>(
                 service_account_pat_url,
                 origin,

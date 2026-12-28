@@ -45,7 +45,7 @@ sequenceDiagram
         Collector->>GitLab: GET /projects/:id/service_accounts
         Collector->>GitLab: GET /projects/:id/service_accounts/:user_id/personal_access_tokens
     and Groups
-        Collector->>GitLab: GET /groups (and /groups/:id for parent paths)
+        Collector->>GitLab: GET /groups
         Collector->>GitLab: GET /groups/:id/{access_tokens, deploy_tokens}
         Collector->>GitLab: GET /groups/:id/service_accounts
         Collector->>GitLab: GET /groups/:id/service_accounts/:user_id/personal_access_tokens
@@ -177,9 +177,6 @@ Other combinations cannot be produced by the collection code, and `Token::type_(
 - For access, deploy and trigger tokens and for service accounts, a `403` or `404` on the first page means the feature is unavailable for that project or group: a warning is logged and the result is empty.
 - Any other error, including a response that cannot be decoded, fails the whole refresh. The state becomes `Error` and **replaces the previous metrics** until a later refresh succeeds.
 - A non-administrator `GITLAB_TOKEN` is not an error: users' tokens are skipped with a warning.
-
-### Caching
-`group.rs` caches groups by id to build full paths without repeated requests. The cache lives as long as the process, so a renamed or moved parent group may keep its old path until restart.
 
 ## Application States
 

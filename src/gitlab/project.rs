@@ -42,10 +42,6 @@ impl GitlabRootResource for Project {
     }
 }
 
-#[expect(
-    clippy::unused_async_trait_impl,
-    reason = "this impl doesn't call any other async function"
-)]
 impl TokenSource for Project {
     fn access_tokens_url(&self) -> String {
         format!(
@@ -68,16 +64,13 @@ impl TokenSource for Project {
         ))
     }
 
-    async fn service_account_origin(
-        &self,
-        service_account: &ServiceAccount,
-    ) -> Result<TokenOrigin, anyhow::Error> {
-        Ok(TokenOrigin::ProjectServiceAccount {
+    fn service_account_origin(&self, service_account: &ServiceAccount) -> TokenOrigin {
+        TokenOrigin::ProjectServiceAccount {
             project_name: self.path_with_namespace.clone(),
             service_account_name: service_account.name.clone(),
             service_account_username: service_account.username.clone(),
             web_url: self.web_url.clone(),
-        })
+        }
     }
 
     fn service_account_pat_url(&self, service_account_id: u64) -> String {
@@ -94,11 +87,11 @@ impl TokenSource for Project {
         )
     }
 
-    async fn token_origin(&self) -> Result<TokenOrigin, anyhow::Error> {
-        Ok(TokenOrigin::Project {
+    fn token_origin(&self) -> TokenOrigin {
+        TokenOrigin::Project {
             project_name: self.path_with_namespace.clone(),
             web_url: self.web_url.clone(),
-        })
+        }
     }
 }
 

@@ -364,10 +364,7 @@ pub trait TokenSource {
 
     /// Returns the origin associated with tokens belonging to
     /// a service account of this resource.
-    async fn service_account_origin(
-        &self,
-        service_account: &ServiceAccount,
-    ) -> Result<TokenOrigin, anyhow::Error>;
+    fn service_account_origin(&self, service_account: &ServiceAccount) -> TokenOrigin;
 
     /// Returns the URL used to retrieve personal access tokens
     /// belonging to a service account.
@@ -378,7 +375,7 @@ pub trait TokenSource {
 
     /// Returns the origin associated with tokens belonging directly
     /// to this resource.
-    fn token_origin(&self) -> impl Future<Output = Result<TokenOrigin, anyhow::Error>> + Send;
+    fn token_origin(&self) -> TokenOrigin;
 }
 
 /// Custom date deserialization function to handle different formats

@@ -237,7 +237,7 @@ impl Token {
     }
 
     /// Returns the [`TokenOrigin`] of a [`Token`]
-    const fn origin(&self) -> &TokenOrigin {
+    pub const fn origin(&self) -> &TokenOrigin {
         match self {
             Self::AccessToken { origin, .. }
             | Self::PersonalAccessToken { origin, .. }

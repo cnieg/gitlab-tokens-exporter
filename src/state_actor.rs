@@ -331,8 +331,11 @@ async fn get_gitlab_data(sender: mpsc::Sender<Message>) {
         let sa_token_ids = tokens
             .iter()
             .filter(|token| {
-                token.origin_type() == "project_service_account"
-                    || token.origin_type() == "group_service_account"
+                matches!(
+                    token.origin(),
+                    TokenOrigin::GroupServiceAccount { .. }
+                        | TokenOrigin::ProjectServiceAccount { .. }
+                )
             })
             .map(Token::id)
             .collect::<BTreeSet<_>>();

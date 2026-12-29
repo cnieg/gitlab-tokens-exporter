@@ -6,15 +6,20 @@ use serde::Deserialize;
 use serde_repr::Deserialize_repr;
 use time::Date;
 
-/// cf <https://docs.gitlab.com/api/project_access_tokens/#create-a-project-access-token>
+/// cf <https://github.com/gitlabhq/gitlabhq/blob/master/lib/gitlab/access.rb>
 #[derive(Debug, Deserialize_repr)]
 #[repr(u8)]
 pub enum AccessLevel {
-    Developer = 30,
+    None = 0,
+    MinimalAccess = 5,
     Guest = 10,
+    Planner = 15,
+    Reporter = 20,
+    SecurityManager = 25,
+    Developer = 30,
     Maintainer = 40,
     Owner = 50,
-    Reporter = 20,
+    Admin = 60,
 }
 
 impl Display for AccessLevel {
@@ -24,11 +29,16 @@ impl Display for AccessLevel {
             f,
             "{}",
             match *self {
+                Self::None => "none",
+                Self::MinimalAccess => "minimal_access",
                 Self::Guest => "guest",
+                Self::Planner => "planner",
                 Self::Reporter => "reporter",
+                Self::SecurityManager => "security_manager",
                 Self::Developer => "developer",
                 Self::Maintainer => "maintainer",
                 Self::Owner => "owner",
+                Self::Admin => "admin",
             },
         )
     }

@@ -77,8 +77,9 @@ where
 
         drop(permit);
 
-        let mut items: Vec<T> = serde_json::from_str(&raw_json)
-            .with_context(|| format!("failed to decode raw_json={raw_json}"))?;
+        let mut items: Vec<T> = serde_json::from_str(&raw_json).with_context(|| {
+            format!("failed to decode raw_json={raw_json}. current_url={current_url}")
+        })?;
 
         result.append(&mut items);
     }

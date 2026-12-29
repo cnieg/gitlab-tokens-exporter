@@ -49,7 +49,7 @@ pub enum Message {
 /// Handles [`send()`](mpsc::Sender::send) result by dismissing it ;)
 async fn send_msg(sender: mpsc::Sender<Message>, msg: Message) {
     match sender.send(msg).await {
-        Ok(send_res) => send_res,
+        Ok(()) => (),
         Err(err) => {
             // We can't do anything at this point. If this fails, we're in bad shape :(
             error!("failed to send a message: {err}");

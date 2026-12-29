@@ -136,19 +136,17 @@ impl Config {
 /// Returns the boolean value of `env_var_name`, or `false` if the
 /// environment variable is not defined
 fn get_bool_or_false(env_var_name: &str) -> Result<bool, anyhow::Error> {
-    match env::var(env_var_name).as_deref() {
-        Ok("yes") => Ok(true),
-        Ok("no") => Ok(false),
+    match env::var(env_var_name) {
+        Ok(value) if value == "yes" => Ok(true),
+        Ok(value) if value == "no" => Ok(false),
         Ok(value) => Err(anyhow!(
-            "invalid value for '{env_var_name}': '{value}'. expected 'yes' or 'no'.",
+            "invalid value for '{env_var_name}': '{value}'. expected 'yes' or 'no'."
         )),
-        Err(err) => match err {
-            env::VarError::NotPresent => Ok(false),
-            env::VarError::NotUnicode(value) => Err(anyhow!(
-                "invalid value for '{env_var_name}': '{}'. expected 'yes' or 'no'.",
-                value.display()
-            )),
-        },
+        Err(env::VarError::NotPresent) => Ok(false),
+        Err(env::VarError::NotUnicode(value)) => Err(anyhow!(
+            "invalid value for '{env_var_name}': '{}'. expected 'yes' or 'no'.",
+            value.display()
+        )),
     }
 }
 
@@ -165,12 +163,10 @@ fn get_usernames_filter() -> Result<Option<HashSet<String>>, anyhow::Error> {
 
             Ok(Some(users))
         }
-        Err(err) => match err {
-            env::VarError::NotPresent => Ok(None),
-            env::VarError::NotUnicode(value) => Err(anyhow!(
-                "invalid value for 'USERNAMES_FILTER': '{}'.",
-                value.display()
-            )),
-        },
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(value)) => Err(anyhow!(
+            "invalid value for 'USERNAMES_FILTER': '{}'.",
+            value.display()
+        )),
     }
 }

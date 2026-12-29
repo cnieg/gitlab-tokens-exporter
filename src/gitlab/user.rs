@@ -1,4 +1,4 @@
-//! gitab user definition and traits/helpers
+//! gitlab user definition and traits/helpers
 
 use anyhow::Context as _;
 use serde::Deserialize;

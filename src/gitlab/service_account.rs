@@ -1,4 +1,4 @@
-//! gitab service account
+//! gitlab service account
 
 use serde::Deserialize;
 

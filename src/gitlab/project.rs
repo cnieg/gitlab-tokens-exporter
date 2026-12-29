@@ -1,4 +1,4 @@
-//! gitab project definition and traits implementations
+//! gitlab project definition and traits implementations
 
 use serde::Deserialize;
 

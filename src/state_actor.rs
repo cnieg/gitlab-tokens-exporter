@@ -222,31 +222,31 @@ async fn get_users_tokens() -> Result<Vec<Token>, anyhow::Error> {
             .map(|user| (user.id, user.username.as_str()))
             .collect();
 
-        let mut personnal_access_tokens: Vec<PersonalAccessToken> =
+        let mut personal_access_tokens: Vec<PersonalAccessToken> =
             get_paginated_items(&PersonalAccessToken::first_url(), Fetch::All)
                 .await
-                .context("failed to get personnal access tokens")?;
+                .context("failed to get personal access tokens")?;
 
-        // Retain personnal access tokens of users listed in `user_ids`
-        personnal_access_tokens.retain(|pat| user_ids.contains_key(&pat.user_id));
+        // Retain personal access tokens of users listed in `user_ids`
+        personal_access_tokens.retain(|pat| user_ids.contains_key(&pat.user_id));
 
-        if CONFIG.usernames_filter.is_some() && personnal_access_tokens.is_empty() {
+        if CONFIG.usernames_filter.is_some() && personal_access_tokens.is_empty() {
             warn!("no token matched USERNAMES_FILTER");
         }
 
-        for personnal_access_token in personnal_access_tokens
+        for personal_access_token in personal_access_tokens
             .into_iter()
             .filter(|token| !(CONFIG.skip_non_expiring_tokens && token.is_non_expiring()))
         {
             let username = user_ids
-                .get(&personnal_access_token.user_id)
+                .get(&personal_access_token.user_id)
                 .map_or("", |val| val);
 
             let origin = TokenOrigin::User {
                 user_name: username.to_owned(),
             };
 
-            res.push(personnal_access_token.into_token(origin));
+            res.push(personal_access_token.into_token(origin));
         }
 
         Ok(res)

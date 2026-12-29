@@ -1,4 +1,4 @@
-//! gitab group definition and traits implementations
+//! gitlab group definition and traits implementations
 
 use serde::Deserialize;
 

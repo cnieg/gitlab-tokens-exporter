@@ -1005,8 +1005,15 @@ mod tests {
 
     #[derive(Debug, Deserialize)]
     struct TestDate {
-        #[serde(deserialize_with = "deserialize_optional_date")]
+        #[serde(default, deserialize_with = "deserialize_optional_date")]
         date: Option<Date>,
+    }
+
+    #[test]
+    fn test_deserialize_missing_date() {
+        let result: TestDate = serde_json::from_str("{}").unwrap();
+
+        assert_eq!(result.date, None);
     }
 
     #[test]

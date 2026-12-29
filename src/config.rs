@@ -90,11 +90,19 @@ impl Config {
         // Checking SKIP_NON_EXPIRING_TOKENS env variable
         let skip_non_expiring_tokens = get_bool_or_false("SKIP_NON_EXPIRING_TOKENS")?;
 
-        let data_refresh_hours = env::var("DATA_REFRESH_HOURS")
+        let data_refresh_hours = match env::var("DATA_REFRESH_HOURS")
             .ok()
-            .and_then(|env_value| env_value.parse().ok())
-            .filter(|env_value_u8| *env_value_u8 > 0 && *env_value_u8 <= 24)
-            .unwrap_or(DATA_REFRESH_HOURS_DEFAULT);
+            .and_then(|env_value| env_value.parse::<u8>().ok())
+        {
+            Some(val) if val > 0 && val <= 24 => val,
+            Some(val) => {
+                warn!(
+                    "DATA_REFRESH_HOURS={val} is out of valid range (1-24), using default {DATA_REFRESH_HOURS_DEFAULT}",
+                );
+                DATA_REFRESH_HOURS_DEFAULT
+            }
+            None => DATA_REFRESH_HOURS_DEFAULT,
+        };
 
         // Checking MAX_RETRIES env variable
         let max_retries = env::var("MAX_RETRIES")

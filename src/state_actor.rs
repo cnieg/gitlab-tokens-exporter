@@ -90,45 +90,7 @@ where
     let mut set: JoinSet<Result<Vec<Token>, anyhow::Error>> = JoinSet::new();
 
     for item in items {
-        let origin = item.token_origin();
-
-        set.spawn(get_tokens_for_origin::<AccessToken>(
-            item.access_tokens_url(),
-            origin.clone(),
-        ));
-
-        set.spawn(get_tokens_for_origin::<DeployToken>(
-            item.deploy_tokens_url(),
-            origin.clone(),
-        ));
-
-        if let Some(url) = item.pipeline_trigger_tokens_url() {
-            set.spawn(get_tokens_for_origin::<PipelineTriggerToken>(url, origin));
-        }
-
-        // We are now going get service accounts
-        let service_accounts_url = item.service_accounts_url();
-        let service_accounts: Vec<ServiceAccount> = get_paginated_items(
-            &service_accounts_url,
-            Fetch::AllowDisabled(format!(
-                "skipping service accounts ({service_accounts_url})"
-            )),
-        )
-        .await
-        .with_context(|| format!("failed to get service accounts from {service_accounts_url}"))?;
-
-        #[expect(
-            clippy::shadow_unrelated,
-            reason = "we won't use the original `origin` here"
-        )]
-        for service_account in service_accounts {
-            let service_account_pat_url = item.service_account_pat_url(service_account.id);
-            let origin = item.service_account_origin(&service_account);
-            set.spawn(get_tokens_for_origin::<PersonalAccessToken>(
-                service_account_pat_url,
-                origin,
-            ));
-        }
+        set.spawn(get_tokens_for_item(item));
     }
 
     // Now that `set` is initialized, we wait for all the tasks to finish
@@ -144,6 +106,60 @@ where
         T::resource_type_name(),
         time.elapsed()
     );
+
+    Ok(res)
+}
+
+#[instrument(skip_all, err)]
+/// Get all tokens belonging to a single [`Project`] or [`Group`]:
+/// access, deploy and pipeline-trigger tokens, plus the personal access
+/// tokens of each of its service accounts.
+async fn get_tokens_for_item<T>(item: T) -> Result<Vec<Token>, anyhow::Error>
+where
+    T: TokenSource + Send + Sync + 'static,
+{
+    let mut set: JoinSet<Result<Vec<Token>, anyhow::Error>> = JoinSet::new();
+    let mut res = Vec::new();
+
+    let origin = item.token_origin();
+
+    set.spawn(get_tokens_for_origin::<AccessToken>(
+        item.access_tokens_url(),
+        origin.clone(),
+    ));
+
+    set.spawn(get_tokens_for_origin::<DeployToken>(
+        item.deploy_tokens_url(),
+        origin.clone(),
+    ));
+
+    if let Some(url) = item.pipeline_trigger_tokens_url() {
+        set.spawn(get_tokens_for_origin::<PipelineTriggerToken>(url, origin));
+    }
+
+    // We are now going get service accounts
+    let service_accounts_url = item.service_accounts_url();
+    let service_accounts: Vec<ServiceAccount> = get_paginated_items(
+        &service_accounts_url,
+        Fetch::AllowDisabled(format!(
+            "skipping service accounts ({service_accounts_url})"
+        )),
+    )
+    .await
+    .with_context(|| format!("failed to get service accounts from {service_accounts_url}"))?;
+
+    for service_account in service_accounts {
+        let service_account_pat_url = item.service_account_pat_url(service_account.id);
+        let pat_origin = item.service_account_origin(&service_account);
+        set.spawn(get_tokens_for_origin::<PersonalAccessToken>(
+            service_account_pat_url,
+            pat_origin,
+        ));
+    }
+
+    while let Some(join_result) = set.join_next().await {
+        res.append(&mut join_result.context("failed to join task")??);
+    }
 
     Ok(res)
 }

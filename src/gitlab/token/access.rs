@@ -1,8 +1,6 @@
 //! Defines an [`AccessToken`]
 
-use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date};
-use anyhow::Context as _;
-use core::fmt::Write as _;
+use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date, scopes_to_string};
 use core::fmt::{Display, Formatter};
 use serde::Deserialize;
 use serde_repr::Deserialize_repr;
@@ -108,6 +106,12 @@ pub enum AccessTokenScope {
     WriteVirtualRegistry,
 }
 
+impl HasScopes for AccessToken {
+    fn scopes(&self) -> Result<String, anyhow::Error> {
+        scopes_to_string(&self.scopes)
+    }
+}
+
 #[expect(clippy::absolute_paths, reason = "specific Trait and Result type")]
 impl core::fmt::Display for AccessTokenScope {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
@@ -130,23 +134,6 @@ impl core::fmt::Display for AccessTokenScope {
             Self::WriteRepository => write!(f, "write_repository"),
             Self::WriteVirtualRegistry => write!(f, "write_virtual_registry"),
         }
-    }
-}
-
-impl HasScopes for AccessToken {
-    fn scopes(&self) -> Result<String, anyhow::Error> {
-        let mut res = String::from("[");
-
-        for scope in &self.scopes {
-            write!(res, "{scope},").context("failed to write access token scopes")?;
-        }
-
-        if res.ends_with(',') {
-            res.pop();
-        }
-
-        res.push(']');
-        Ok(res)
     }
 }
 

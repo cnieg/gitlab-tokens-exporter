@@ -1,8 +1,7 @@
 //! Defines an [`DeployToken`]
 //!
-use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date};
-use anyhow::Context as _;
-use core::fmt::{Formatter, Write as _};
+use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date, scopes_to_string};
+use core::fmt::Formatter;
 use serde::Deserialize;
 
 /// Defines a [gitlab deploy token](https://docs.gitlab.com/api/deploy_tokens/)
@@ -52,6 +51,12 @@ pub enum DeployTokenScope {
     WriteVirtualRegistry,
 }
 
+impl HasScopes for DeployToken {
+    fn scopes(&self) -> Result<String, anyhow::Error> {
+        scopes_to_string(&self.scopes)
+    }
+}
+
 #[expect(clippy::absolute_paths, reason = "specific Trait and Result type")]
 impl core::fmt::Display for DeployTokenScope {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
@@ -64,23 +69,6 @@ impl core::fmt::Display for DeployTokenScope {
             Self::WriteRegistry => write!(f, "write_registry"),
             Self::WriteVirtualRegistry => write!(f, "write_virtual_registry"),
         }
-    }
-}
-
-impl HasScopes for DeployToken {
-    fn scopes(&self) -> Result<String, anyhow::Error> {
-        let mut res = String::from("[");
-
-        for scope in &self.scopes {
-            write!(res, "{scope},").context("failed to write access token scopes")?;
-        }
-
-        if res.ends_with(',') {
-            res.pop();
-        }
-
-        res.push(']');
-        Ok(res)
     }
 }
 

@@ -6,6 +6,7 @@ pub mod personal;
 pub mod pipeline;
 
 use anyhow::Context as _;
+use core::fmt::Display;
 use core::fmt::Write as _; // To be able to use the `write` macro
 use serde::Deserialize as _;
 use tracing::error;
@@ -411,4 +412,20 @@ where
             Error::invalid_value(Unexpected::Str(&date_string), &"a valid Date")
         })
         .map(Some)
+}
+
+/// Format a slice of Display-scoped values as `"[scope1,scope2,...]"`.
+pub fn scopes_to_string<S>(scopes: &[S]) -> Result<String, anyhow::Error>
+where
+    S: Display,
+{
+    let mut res = String::from("[");
+    for scope in scopes {
+        write!(res, "{scope},").context("failed to write scopes")?;
+    }
+    if res.ends_with(',') {
+        res.pop();
+    }
+    res.push(']');
+    Ok(res)
 }

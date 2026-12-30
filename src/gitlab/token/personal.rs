@@ -2,10 +2,8 @@
 
 use crate::config::CONFIG;
 use crate::gitlab::root_resource::GitlabRootResource;
-use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date};
-use anyhow::Context as _;
+use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date, scopes_to_string};
 use core::fmt::Formatter;
-use core::fmt::Write as _;
 use serde::Deserialize;
 
 /// Defines a [gitlab personal access token](https://docs.gitlab.com/api/personal_access_tokens/#list-personal-access-tokens)
@@ -88,6 +86,12 @@ pub enum PersonalAccessTokenScope {
     WriteVirtualRegistry,
 }
 
+impl HasScopes for PersonalAccessToken {
+    fn scopes(&self) -> Result<String, anyhow::Error> {
+        scopes_to_string(&self.scopes)
+    }
+}
+
 #[expect(clippy::absolute_paths, reason = "specific Trait and Result type")]
 impl core::fmt::Display for PersonalAccessTokenScope {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
@@ -114,23 +118,6 @@ impl core::fmt::Display for PersonalAccessTokenScope {
             Self::WriteRepository => write!(f, "write_repository"),
             Self::WriteVirtualRegistry => write!(f, "write_virtual_registry"),
         }
-    }
-}
-
-impl HasScopes for PersonalAccessToken {
-    fn scopes(&self) -> Result<String, anyhow::Error> {
-        let mut res = String::from("[");
-
-        for scope in &self.scopes {
-            write!(res, "{scope},").context("failed to write access token scopes")?;
-        }
-
-        if res.ends_with(',') {
-            res.pop();
-        }
-
-        res.push(']');
-        Ok(res)
     }
 }
 

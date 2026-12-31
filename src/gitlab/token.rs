@@ -397,12 +397,7 @@ where
     // ⚠️ deploy tokens have a different format! ("2020-02-14T00:00:00.000Z")
     // We just discard everything after (and including) 'T'
     if date_string.contains('T') {
-        date_string = date_string
-            .split('T')
-            .collect::<Vec<&str>>()
-            .first()
-            .unwrap_or(&"")
-            .to_string();
+        date_string = date_string.split('T').next().unwrap_or("").to_owned();
     }
 
     // `date_string` format *must* be year-month-day. For example : `2025-06-28` or `10000-12-31`

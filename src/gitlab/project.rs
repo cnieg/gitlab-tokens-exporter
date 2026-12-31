@@ -1,4 +1,4 @@
-//! gitab project definition and traits implementations
+//! gitlab project definition and traits implementations
 
 use serde::Deserialize;
 
@@ -6,6 +6,7 @@ use crate::{
     config::CONFIG,
     gitlab::{
         root_resource::GitlabRootResource,
+        service_account::ServiceAccount,
         token::{TokenOrigin, TokenSource, access::AccessLevel},
     },
 };
@@ -14,7 +15,7 @@ use crate::{
 #[derive(Clone, Debug, Deserialize)]
 pub struct Project {
     /// Project id
-    pub id: usize,
+    pub id: u64,
     /// Project path
     pub path_with_namespace: String,
     /// Project URL
@@ -49,15 +50,48 @@ impl TokenSource for Project {
         )
     }
 
-    #[expect(
-        clippy::unused_async_trait_impl,
-        reason = "this impl doesn't call another async function"
-    )]
-    async fn token_origin(&self) -> Result<TokenOrigin, anyhow::Error> {
-        Ok(TokenOrigin::Project {
+    fn deploy_tokens_url(&self) -> String {
+        format!(
+            "https://{}/api/v4/projects/{}/deploy_tokens?per_page=100",
+            CONFIG.connection.hostname, self.id
+        )
+    }
+
+    fn pipeline_trigger_tokens_url(&self) -> Option<String> {
+        Some(format!(
+            "https://{}/api/v4/projects/{}/triggers?per_page=100",
+            CONFIG.connection.hostname, self.id
+        ))
+    }
+
+    fn service_account_origin(&self, service_account: &ServiceAccount) -> TokenOrigin {
+        TokenOrigin::ProjectServiceAccount {
+            project_name: self.path_with_namespace.clone(),
+            service_account_name: service_account.name.clone(),
+            service_account_username: service_account.username.clone(),
+            web_url: self.web_url.clone(),
+        }
+    }
+
+    fn service_account_pat_url(&self, service_account_id: u64) -> String {
+        format!(
+            "https://{}/api/v4/projects/{}/service_accounts/{service_account_id}/personal_access_tokens?per_page=100",
+            CONFIG.connection.hostname, self.id
+        )
+    }
+
+    fn service_accounts_url(&self) -> String {
+        format!(
+            "https://{}/api/v4/projects/{}/service_accounts?per_page=100",
+            CONFIG.connection.hostname, self.id
+        )
+    }
+
+    fn token_origin(&self) -> TokenOrigin {
+        TokenOrigin::Project {
             project_name: self.path_with_namespace.clone(),
             web_url: self.web_url.clone(),
-        })
+        }
     }
 }
 

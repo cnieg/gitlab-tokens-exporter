@@ -2,20 +2,23 @@
 
 use anyhow::Context as _;
 use serde::de::DeserializeOwned;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinSet;
+use tokio::task::{self, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, error, info, instrument, warn};
 
 use crate::config::CONFIG;
 use crate::gitlab::group::Group;
-use crate::gitlab::pagination::get_paginated_items;
+use crate::gitlab::pagination::{Fetch, get_paginated_items};
 use crate::gitlab::project::Project;
 use crate::gitlab::root_resource::GitlabRootResource;
+use crate::gitlab::service_account::ServiceAccount;
 use crate::gitlab::token::access::AccessToken;
+use crate::gitlab::token::deploy::DeployToken;
 use crate::gitlab::token::personal::PersonalAccessToken;
-use crate::gitlab::token::{Token, TokenOrigin, TokenSource};
+use crate::gitlab::token::pipeline::PipelineTriggerToken;
+use crate::gitlab::token::{SpecificToken, Token, TokenOrigin, TokenSource};
 use crate::gitlab::user::{self, User};
 
 /// Defines possible states
@@ -27,8 +30,6 @@ pub enum ActorState {
     Loaded(String),
     /// First state when the program starts
     Loading,
-    /// Used when no token has been found
-    NoToken,
 }
 
 /// Defines the messages handled by the state actor
@@ -48,7 +49,7 @@ pub enum Message {
 /// Handles [`send()`](mpsc::Sender::send) result by dismissing it ;)
 async fn send_msg(sender: mpsc::Sender<Message>, msg: Message) {
     match sender.send(msg).await {
-        Ok(send_res) => send_res,
+        Ok(()) => (),
         Err(err) => {
             // We can't do anything at this point. If this fails, we're in bad shape :(
             error!("failed to send a message: {err}");
@@ -57,17 +58,17 @@ async fn send_msg(sender: mpsc::Sender<Message>, msg: Message) {
 }
 
 #[instrument(skip_all, err)]
-/// Get tokens from a [`Project`] or a [`Group`] and convert them to prometheus metrics
-async fn get_tokens_metrics<T>() -> Result<String, anyhow::Error>
+/// Get tokens from a [`Project`] or a [`Group`]
+async fn get_tokens<T>() -> Result<Vec<Token>, anyhow::Error>
 where
-    T: GitlabRootResource + TokenSource + DeserializeOwned + Send + Sync + 'static,
+    T: Clone + GitlabRootResource + TokenSource + DeserializeOwned + Send + Sync + 'static,
 {
     info!("getting {}s", T::resource_type_name());
 
     let mut time = Instant::now();
-    let mut res = String::new();
+    let mut res = Vec::new();
 
-    let items: Vec<T> = get_paginated_items(&T::first_url())
+    let items = get_paginated_items::<T>(&T::first_url(), Fetch::All)
         .await
         .with_context(|| format!("failed to get {}s", T::resource_type_name()))?;
 
@@ -86,44 +87,17 @@ where
 
     time = Instant::now();
 
-    let mut set: JoinSet<Result<String, anyhow::Error>> = JoinSet::new();
+    let mut set: JoinSet<Result<Vec<Token>, anyhow::Error>> = JoinSet::new();
 
     for item in items {
-        let access_tokens_url = item.access_tokens_url();
-
-        set.spawn(async move {
-            let access_tokens = get_paginated_items::<AccessToken>(&access_tokens_url)
-                .await
-                .with_context(|| {
-                    format!("failed to get {} access tokens", T::resource_type_name())
-                })?;
-
-            let origin = item.token_origin().await?;
-
-            let metrics = access_tokens
-                .into_iter()
-                .map(|access_token| {
-                    String::try_from(&Token::AccessToken {
-                        token: access_token,
-                        origin: origin.clone(),
-                    })
-                })
-                .collect::<Result<_, _>>()?;
-
-            Ok(metrics)
-        });
+        set.spawn(get_tokens_for_item(item));
     }
 
     // Now that `set` is initialized, we wait for all the tasks to finish
     // If we get *any* error, the whole function fails
     debug!("waiting for {} tasks to complete", set.len());
     while let Some(join_result) = set.join_next().await {
-        let task_result = join_result.context("failed to join task")?;
-
-        match task_result {
-            Ok(metric_value) => res.push_str(&metric_value),
-            Err(err) => return Err(err),
-        }
+        res.append(&mut join_result.context("failed to join task")??);
     }
     debug!("tasks completed");
 
@@ -137,11 +111,97 @@ where
 }
 
 #[instrument(skip_all, err)]
-/// Get users tokens and convert them to prometheus metrics
-async fn get_users_tokens_metrics() -> Result<String, anyhow::Error> {
+/// Get all tokens belonging to a single [`Project`] or [`Group`]:
+/// access, deploy and pipeline-trigger tokens, plus the personal access
+/// tokens of each of its service accounts.
+async fn get_tokens_for_item<T>(item: T) -> Result<Vec<Token>, anyhow::Error>
+where
+    T: TokenSource + Send + Sync + 'static,
+{
+    let mut set: JoinSet<Result<Vec<Token>, anyhow::Error>> = JoinSet::new();
+    let mut res = Vec::new();
+
+    let origin = item.token_origin();
+
+    set.spawn(get_tokens_for_origin::<AccessToken>(
+        item.access_tokens_url(),
+        origin.clone(),
+    ));
+
+    set.spawn(get_tokens_for_origin::<DeployToken>(
+        item.deploy_tokens_url(),
+        origin.clone(),
+    ));
+
+    if let Some(url) = item.pipeline_trigger_tokens_url() {
+        set.spawn(get_tokens_for_origin::<PipelineTriggerToken>(url, origin));
+    }
+
+    // We are now going get service accounts
+    let service_accounts_url = item.service_accounts_url();
+    let service_accounts: Vec<ServiceAccount> = get_paginated_items(
+        &service_accounts_url,
+        Fetch::AllowDisabled(format!(
+            "skipping service accounts ({service_accounts_url})"
+        )),
+    )
+    .await
+    .with_context(|| format!("failed to get service accounts from {service_accounts_url}"))?;
+
+    for service_account in service_accounts {
+        let service_account_pat_url = item.service_account_pat_url(service_account.id);
+        let pat_origin = item.service_account_origin(&service_account);
+        set.spawn(get_tokens_for_origin::<PersonalAccessToken>(
+            service_account_pat_url,
+            pat_origin,
+        ));
+    }
+
+    while let Some(join_result) = set.join_next().await {
+        res.append(&mut join_result.context("failed to join task")??);
+    }
+
+    Ok(res)
+}
+
+/// Get tokens (of type `T`) for a specific [`TokenOrigin`], starting from `url`
+async fn get_tokens_for_origin<T>(
+    url: String,
+    origin: TokenOrigin,
+) -> Result<Vec<Token>, anyhow::Error>
+where
+    T: DeserializeOwned + SpecificToken + Send + 'static,
+{
+    let tokens = get_paginated_items::<T>(
+        &url,
+        Fetch::AllowDisabled(format!(
+            "skipping {} {} tokens ({url})",
+            origin.type_name(),
+            T::type_name()
+        )),
+    )
+    .await
+    .with_context(|| {
+        format!(
+            "failed to get {} {} tokens",
+            origin.type_name(),
+            T::type_name()
+        )
+    })?;
+
+    Ok(tokens
+        .into_iter()
+        .filter(|token| !(CONFIG.skip_non_expiring_tokens && token.is_non_expiring()))
+        .map(|token| token.into_token(origin.clone()))
+        .collect())
+}
+
+#[instrument(skip_all, err)]
+/// Get users tokens
+async fn get_users_tokens() -> Result<Vec<Token>, anyhow::Error> {
     info!("starting");
 
-    let mut res = String::new();
+    let mut res = Vec::new();
 
     // First, we must check that the token we are using have the necessary rights
     // If not, we return an empty string
@@ -149,11 +209,12 @@ async fn get_users_tokens_metrics() -> Result<String, anyhow::Error> {
     let current_user = user::get_current()
         .await
         .context("failed to get current user")?;
+
     if current_user.is_admin {
         let time = Instant::now();
         info!("getting {}s", User::resource_type_name());
 
-        let users: Vec<User> = get_paginated_items(&User::first_url())
+        let users: Vec<User> = get_paginated_items(&User::first_url(), Fetch::All)
             .await
             .context("failed to get users")?;
 
@@ -177,35 +238,31 @@ async fn get_users_tokens_metrics() -> Result<String, anyhow::Error> {
             .map(|user| (user.id, user.username.as_str()))
             .collect();
 
-        let mut personnal_access_tokens: Vec<PersonalAccessToken> =
-            get_paginated_items(&PersonalAccessToken::first_url())
+        let mut personal_access_tokens: Vec<PersonalAccessToken> =
+            get_paginated_items(&PersonalAccessToken::first_url(), Fetch::All)
                 .await
-                .context("failed to get personnal access tokens")?;
+                .context("failed to get personal access tokens")?;
 
-        // Retain personnal access tokens of users listed in `user_ids`
-        personnal_access_tokens.retain(|pat| user_ids.contains_key(&pat.user_id));
+        // Retain personal access tokens of users listed in `user_ids`
+        personal_access_tokens.retain(|pat| user_ids.contains_key(&pat.user_id));
 
-        if CONFIG.usernames_filter.is_some() && personnal_access_tokens.is_empty() {
+        if CONFIG.usernames_filter.is_some() && personal_access_tokens.is_empty() {
             warn!("no token matched USERNAMES_FILTER");
         }
 
-        for personnal_access_token in personnal_access_tokens {
-            if !(CONFIG.skip_non_expiring_tokens && personnal_access_token.expires_at.is_none()) {
-                let username = user_ids
-                    .get(&personnal_access_token.user_id)
-                    .map_or("", |val| val);
-                let token = Token::PersonalAccessToken {
-                    token: personnal_access_token,
-                    origin: TokenOrigin::User {
-                        user_name: username.to_owned(),
-                    },
-                };
-                let token_string: String = (&token).try_into().with_context(|| {
-                    format!("failed to build prometheus metric from token={token:?}")
-                })?;
+        for personal_access_token in personal_access_tokens
+            .into_iter()
+            .filter(|token| !(CONFIG.skip_non_expiring_tokens && token.is_non_expiring()))
+        {
+            let username = user_ids
+                .get(&personal_access_token.user_id)
+                .map_or("", |val| val);
 
-                res.push_str(&token_string);
-            }
+            let origin = TokenOrigin::User {
+                user_name: username.to_owned(),
+            };
+
+            res.push(personal_access_token.into_token(origin));
         }
 
         Ok(res)
@@ -213,7 +270,7 @@ async fn get_users_tokens_metrics() -> Result<String, anyhow::Error> {
         warn!(
             "can't get users tokens with the current GITLAB_TOKEN (current_user.is_admin == false)"
         );
-        Ok(String::new())
+        Ok(Vec::new())
     }
 }
 
@@ -231,11 +288,36 @@ async fn get_gitlab_data(sender: mpsc::Sender<Message>) {
     );
 
     // Using a tokio JoinSet to run get_tokens_metrics() twice concurrently
-    let mut set: JoinSet<Result<String, anyhow::Error>> = JoinSet::new();
+    let mut set: JoinSet<Result<Vec<Token>, anyhow::Error>> = JoinSet::new();
 
-    set.spawn(get_tokens_metrics::<Project>());
-    set.spawn(get_tokens_metrics::<Group>());
+    let mut tokens = Vec::new();
+    let mut user_tokens = Vec::new();
 
+    set.spawn(get_tokens::<Project>());
+    set.spawn(get_tokens::<Group>());
+
+    // Now that `set` is initialized, we wait for all the tasks to finish
+    // If we get *any* error, we send an error message
+    debug!("waiting for {} tasks to complete", set.len());
+
+    while let Some(join_result) = set.join_next().await {
+        let result = join_result
+            .map_err(|err| format!("failed to join a task: {err}"))
+            .and_then(|task_result| {
+                task_result.map_err(|err| format!("failed to get tokens: {err:?}"))
+            });
+
+        match result {
+            Ok(mut task_tokens) => tokens.append(&mut task_tokens),
+            Err(msg) => {
+                error!("{msg}");
+                send_msg(sender, Message::Set(Err(msg))).await;
+                return;
+            }
+        }
+    }
+
+    // Getting user tokens
     if CONFIG.skip_users_tokens {
         debug!("skipping users tokens as requested by SKIP_USERS_TOKENS env variable");
     } else {
@@ -244,31 +326,60 @@ async fn get_gitlab_data(sender: mpsc::Sender<Message>) {
         } else {
             debug!("getting all users tokens");
         }
-        set.spawn(get_users_tokens_metrics());
-    }
+        // If we get *any* error, we send an error message
+        let result = task::spawn(get_users_tokens())
+            .await
+            .map_err(|err| format!("failed to join a task: {err}"))
+            .and_then(|task_result| {
+                task_result.map_err(|err| format!("failed to get user tokens: {err:?}"))
+            });
 
-    // Now that `set` is initialized, we wait for all the tasks to finish
-    // If we get *any* error, we send an error message
-    debug!("waiting for {} tasks to complete", set.len());
-    while let Some(join_result) = set.join_next().await {
-        match join_result {
-            Ok(task_result) => match task_result {
-                Ok(metric_value) => return_value.push_str(&metric_value),
-                Err(err) => {
-                    let msg = format!("failed to get tokens: {err:?}");
-                    error!("{msg}");
-                    send_msg(sender, Message::Set(Err(msg))).await;
-                    return;
-                }
-            },
-            Err(err) => {
-                let msg = format!("failed to join a task: {err}");
+        user_tokens = match result {
+            Ok(ok_tokens) => ok_tokens,
+            Err(msg) => {
                 error!("{msg}");
                 send_msg(sender, Message::Set(Err(msg))).await;
                 return;
             }
-        }
+        };
+
+        // Now, we want to filter `user_tokens` so that we only keep those which aren't already in `tokens` (via a project/group ServiceAccount)
+        let sa_token_ids = tokens
+            .iter()
+            .filter(|token| {
+                matches!(
+                    token.origin(),
+                    TokenOrigin::GroupServiceAccount { .. }
+                        | TokenOrigin::ProjectServiceAccount { .. }
+                )
+            })
+            .map(Token::id)
+            .collect::<BTreeSet<_>>();
+
+        user_tokens = user_tokens
+            .into_iter()
+            .filter(|token| !sa_token_ids.contains(&token.id()))
+            .collect::<Vec<_>>();
     }
+
+    debug!("converting `tokens` and `user_tokens` into metrics");
+    let metrics_res = tokens
+        .iter()
+        .chain(user_tokens.iter())
+        .map(String::try_from)
+        .collect::<Result<Vec<String>, anyhow::Error>>();
+
+    let metrics = match metrics_res {
+        Ok(metrics) => metrics,
+        Err(err) => {
+            let msg = format!("failed to convert tokens to metrics: {err}");
+            error!("{msg}");
+            send_msg(sender, Message::Set(Err(msg))).await;
+            return;
+        }
+    };
+
+    return_value = format!("{return_value}{}", metrics.join(""));
 
     send_msg(sender, Message::Set(Ok(return_value))).await;
 
@@ -308,12 +419,7 @@ pub async fn gitlab_tokens_actor(
                 debug!("received Message::Set");
                 match gitlab_data {
                     Ok(data) => {
-                        if data.is_empty() {
-                            warn!("no token has been found");
-                            state = ActorState::NoToken;
-                        } else {
-                            state = ActorState::Loaded(data);
-                        }
+                        state = ActorState::Loaded(data);
                     }
                     Err(err) => state = ActorState::Error(err),
                 }

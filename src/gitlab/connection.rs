@@ -37,6 +37,8 @@ impl Connection {
         retry_backoff: Duration,
     ) -> Result<Self, reqwest::Error> {
         let inner_client = reqwest::ClientBuilder::new()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
             .tls_danger_accept_invalid_certs(accept_invalid_certs)
             .build()?;
 

@@ -2,10 +2,8 @@
 
 use crate::config::CONFIG;
 use crate::gitlab::root_resource::GitlabRootResource;
-use crate::gitlab::token::{HasScopes, deserialize_optional_date};
-use anyhow::Context as _;
+use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date, scopes_to_string};
 use core::fmt::Formatter;
-use core::fmt::Write as _;
 use serde::Deserialize;
 
 /// Defines a [gitlab personal access token](https://docs.gitlab.com/api/personal_access_tokens/#list-personal-access-tokens)
@@ -15,7 +13,7 @@ pub struct PersonalAccessToken {
     pub active: bool,
     /// Expiration date
     #[serde(deserialize_with = "deserialize_optional_date")]
-    pub expires_at: Option<chrono::NaiveDate>,
+    pub expires_at: Option<time::Date>,
     /// Id
     pub id: u64,
     /// Name
@@ -25,7 +23,7 @@ pub struct PersonalAccessToken {
     /// [Scopes](https://docs.gitlab.com/user/profile/personal_access_tokens/#personal-access-token-scopes)
     pub scopes: Vec<PersonalAccessTokenScope>,
     /// User id
-    pub user_id: usize,
+    pub user_id: u64,
 }
 
 /// Scopes used by [`PersonalAccessToken`] (for [`User`](crate::gitlab::user::User))
@@ -88,6 +86,12 @@ pub enum PersonalAccessTokenScope {
     WriteVirtualRegistry,
 }
 
+impl HasScopes for PersonalAccessToken {
+    fn scopes(&self) -> Result<String, anyhow::Error> {
+        scopes_to_string(&self.scopes)
+    }
+}
+
 #[expect(clippy::absolute_paths, reason = "specific Trait and Result type")]
 impl core::fmt::Display for PersonalAccessTokenScope {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
@@ -117,23 +121,6 @@ impl core::fmt::Display for PersonalAccessTokenScope {
     }
 }
 
-impl HasScopes for PersonalAccessToken {
-    fn scopes(&self) -> Result<String, anyhow::Error> {
-        let mut res = String::from("[");
-
-        for scope in &self.scopes {
-            write!(res, "{scope},").context("failed to write access token scopes")?;
-        }
-
-        if res.ends_with(',') {
-            res.pop();
-        }
-
-        res.push(']');
-        Ok(res)
-    }
-}
-
 impl GitlabRootResource for PersonalAccessToken {
     fn first_url() -> String {
         format!(
@@ -144,5 +131,22 @@ impl GitlabRootResource for PersonalAccessToken {
 
     fn resource_type_name() -> &'static str {
         "personal access token"
+    }
+}
+
+impl SpecificToken for PersonalAccessToken {
+    fn into_token(self, origin: super::TokenOrigin) -> super::Token {
+        super::Token::PersonalAccessToken {
+            token: self,
+            origin,
+        }
+    }
+
+    fn is_non_expiring(&self) -> bool {
+        self.expires_at.is_none()
+    }
+
+    fn type_name() -> &'static str {
+        "personal access"
     }
 }

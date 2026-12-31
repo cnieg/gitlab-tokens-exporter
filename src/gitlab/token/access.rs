@@ -1,21 +1,25 @@
 //! Defines an [`AccessToken`]
 
-use crate::gitlab::token::{HasScopes, deserialize_optional_date};
-use anyhow::Context as _;
-use core::fmt::Write as _;
+use crate::gitlab::token::{HasScopes, SpecificToken, deserialize_optional_date, scopes_to_string};
 use core::fmt::{Display, Formatter};
 use serde::Deserialize;
 use serde_repr::Deserialize_repr;
+use time::Date;
 
-/// cf <https://docs.gitlab.com/api/project_access_tokens/#create-a-project-access-token>
+/// cf <https://github.com/gitlabhq/gitlabhq/blob/master/lib/gitlab/access.rb>
 #[derive(Debug, Deserialize_repr)]
 #[repr(u8)]
 pub enum AccessLevel {
-    Developer = 30,
+    None = 0,
+    MinimalAccess = 5,
     Guest = 10,
+    Planner = 15,
+    Reporter = 20,
+    SecurityManager = 25,
+    Developer = 30,
     Maintainer = 40,
     Owner = 50,
-    Reporter = 20,
+    Admin = 60,
 }
 
 impl Display for AccessLevel {
@@ -25,11 +29,16 @@ impl Display for AccessLevel {
             f,
             "{}",
             match *self {
+                Self::None => "none",
+                Self::MinimalAccess => "minimal_access",
                 Self::Guest => "guest",
+                Self::Planner => "planner",
                 Self::Reporter => "reporter",
+                Self::SecurityManager => "security_manager",
                 Self::Developer => "developer",
                 Self::Maintainer => "maintainer",
                 Self::Owner => "owner",
+                Self::Admin => "admin",
             },
         )
     }
@@ -44,7 +53,7 @@ pub struct AccessToken {
     pub active: bool,
     /// Expiration date
     #[serde(deserialize_with = "deserialize_optional_date")]
-    pub expires_at: Option<chrono::NaiveDate>,
+    pub expires_at: Option<Date>,
     /// Id
     pub id: u64,
     /// Name
@@ -107,6 +116,12 @@ pub enum AccessTokenScope {
     WriteVirtualRegistry,
 }
 
+impl HasScopes for AccessToken {
+    fn scopes(&self) -> Result<String, anyhow::Error> {
+        scopes_to_string(&self.scopes)
+    }
+}
+
 #[expect(clippy::absolute_paths, reason = "specific Trait and Result type")]
 impl core::fmt::Display for AccessTokenScope {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
@@ -122,7 +137,7 @@ impl core::fmt::Display for AccessTokenScope {
             Self::ReadObservability => write!(f, "read_observability"),
             Self::ReadRegistry => write!(f, "read_registry"),
             Self::ReadRepository => write!(f, "read_repository"),
-            Self::ReadVirtualRegistry => write!(f, "read_virtual_repository"),
+            Self::ReadVirtualRegistry => write!(f, "read_virtual_registry"),
             Self::SelfRotate => write!(f, "self_rotate"),
             Self::WriteObservability => write!(f, "write_observability"),
             Self::WriteRegistry => write!(f, "write_registry"),
@@ -132,19 +147,19 @@ impl core::fmt::Display for AccessTokenScope {
     }
 }
 
-impl HasScopes for AccessToken {
-    fn scopes(&self) -> Result<String, anyhow::Error> {
-        let mut res = String::from("[");
-
-        for scope in &self.scopes {
-            write!(res, "{scope},").context("failed to write access token scopes")?;
+impl SpecificToken for AccessToken {
+    fn into_token(self, origin: super::TokenOrigin) -> super::Token {
+        super::Token::AccessToken {
+            token: self,
+            origin,
         }
+    }
 
-        if res.ends_with(',') {
-            res.pop();
-        }
+    fn is_non_expiring(&self) -> bool {
+        self.expires_at.is_none()
+    }
 
-        res.push(']');
-        Ok(res)
+    fn type_name() -> &'static str {
+        "access"
     }
 }

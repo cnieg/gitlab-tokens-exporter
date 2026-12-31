@@ -6,10 +6,15 @@ use std::{collections::HashSet, env, sync::LazyLock};
 use anyhow::{Context as _, anyhow};
 use dotenvy::dotenv_override;
 use regex::Regex;
+use time::format_description::FormatItem;
+use time::macros::format_description;
 use tokio::sync::Semaphore;
 use tracing::{instrument, warn};
 
 use crate::gitlab::connection::Connection;
+
+/// Format used to parse date strings
+pub static DATE_FORMAT: &[FormatItem<'_>] = format_description!("[year]-[month]-[day]");
 
 /// Default value for `max_concurrent_requests`
 const MAX_CONCURRENT_REQUESTS_DEFAULT: usize = 10;
@@ -85,11 +90,19 @@ impl Config {
         // Checking SKIP_NON_EXPIRING_TOKENS env variable
         let skip_non_expiring_tokens = get_bool_or_false("SKIP_NON_EXPIRING_TOKENS")?;
 
-        let data_refresh_hours = env::var("DATA_REFRESH_HOURS")
+        let data_refresh_hours = match env::var("DATA_REFRESH_HOURS")
             .ok()
-            .and_then(|env_value| env_value.parse().ok())
-            .filter(|env_value_u8| *env_value_u8 > 0 && *env_value_u8 <= 24)
-            .unwrap_or(DATA_REFRESH_HOURS_DEFAULT);
+            .and_then(|env_value| env_value.parse::<u8>().ok())
+        {
+            Some(val) if val > 0 && val <= 24 => val,
+            Some(val) => {
+                warn!(
+                    "DATA_REFRESH_HOURS={val} is out of valid range (1-24), using default {DATA_REFRESH_HOURS_DEFAULT}",
+                );
+                DATA_REFRESH_HOURS_DEFAULT
+            }
+            None => DATA_REFRESH_HOURS_DEFAULT,
+        };
 
         // Checking MAX_RETRIES env variable
         let max_retries = env::var("MAX_RETRIES")
@@ -131,19 +144,17 @@ impl Config {
 /// Returns the boolean value of `env_var_name`, or `false` if the
 /// environment variable is not defined
 fn get_bool_or_false(env_var_name: &str) -> Result<bool, anyhow::Error> {
-    match env::var(env_var_name).as_deref() {
-        Ok("yes") => Ok(true),
-        Ok("no") => Ok(false),
+    match env::var(env_var_name) {
+        Ok(value) if value == "yes" => Ok(true),
+        Ok(value) if value == "no" => Ok(false),
         Ok(value) => Err(anyhow!(
-            "invalid value for '{env_var_name}': '{value}'. expected 'yes' or 'no'.",
+            "invalid value for '{env_var_name}': '{value}'. expected 'yes' or 'no'."
         )),
-        Err(err) => match err {
-            env::VarError::NotPresent => Ok(false),
-            env::VarError::NotUnicode(value) => Err(anyhow!(
-                "invalid value for '{env_var_name}': '{}'. expected 'yes' or 'no'.",
-                value.display()
-            )),
-        },
+        Err(env::VarError::NotPresent) => Ok(false),
+        Err(env::VarError::NotUnicode(value)) => Err(anyhow!(
+            "invalid value for '{env_var_name}': '{}'. expected 'yes' or 'no'.",
+            value.display()
+        )),
     }
 }
 
@@ -160,12 +171,10 @@ fn get_usernames_filter() -> Result<Option<HashSet<String>>, anyhow::Error> {
 
             Ok(Some(users))
         }
-        Err(err) => match err {
-            env::VarError::NotPresent => Ok(None),
-            env::VarError::NotUnicode(value) => Err(anyhow!(
-                "invalid value for 'USERNAMES_FILTER': '{}'.",
-                value.display()
-            )),
-        },
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(value)) => Err(anyhow!(
+            "invalid value for 'USERNAMES_FILTER': '{}'.",
+            value.display()
+        )),
     }
 }
